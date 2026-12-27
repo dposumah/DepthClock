@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -50,7 +52,7 @@ import kotlin.math.sin
 
 /**
  * Interactive Galaxy S23 (9:19.5) live Lock/Home screen preview canvas.
- * Drag directly on the preview to reposition the clock smoothly.
+ * Status badges and controls sit neatly OUTSIDE the phone bezel so the clock is 100% unobstructed.
  */
 @Composable
 fun LivePreviewCanvas(
@@ -59,6 +61,8 @@ fun LivePreviewCanvas(
     foreground: Bitmap?,
     adaptivePrimary: Int?,
     adaptiveSecondary: Int?,
+    blurredBackdrop: Bitmap?,
+    edgeColors: DepthRenderer.EdgeColors?,
     isProcessing: Boolean,
     processingMessage: String,
     previewHomeScreen: Boolean,
@@ -93,13 +97,68 @@ fun LivePreviewCanvas(
         }
     }
 
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
+    Row(
+        modifier = modifier.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        // Galaxy S23 phone bezel silhouette (1080x2340 => 9:19.5)
+        // Left side indicator column (outside phone frame so clock is never obscured)
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF131B2B))
+                    .border(0.8.dp, Color(0xFF28354E), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (config.parallaxEnabled) Icons.Rounded.ViewInAr else Icons.Rounded.BatteryChargingFull,
+                    contentDescription = null,
+                    tint = if (config.parallaxEnabled) Color(0xFF38BDF8) else Color(0xFF4ADE80),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = if (config.parallaxEnabled) "3D Aktif" else "Eco 0%",
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (!previewHomeScreen) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF131B2B))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenWith,
+                        contentDescription = null,
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "Seret jam",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 9.sp
+                    )
+                }
+            }
+        }
+
+        // Center: Clean Galaxy S23 phone bezel silhouette (1080x2340 => 9:19.5)
         Box(
             modifier = Modifier
+                .padding(horizontal = 12.dp)
                 .fillMaxHeight()
                 .aspectRatio(9f / 19.5f)
                 .clip(RoundedCornerShape(28.dp))
@@ -143,6 +202,8 @@ fun LivePreviewCanvas(
                         calendar = cal,
                         adaptivePrimary = adaptivePrimary,
                         adaptiveSecondary = adaptiveSecondary,
+                        blurredBackdrop = blurredBackdrop,
+                        edgeColors = edgeColors,
                         tiltX = demoTiltX,
                         tiltY = demoTiltY,
                         isHomeScreen = previewHomeScreen
@@ -154,8 +215,8 @@ fun LivePreviewCanvas(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 7.dp)
-                    .size(7.dp)
+                    .padding(top = 6.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF050505))
                     .border(0.6.dp, Color(0xFF1F2937), CircleShape)
@@ -166,8 +227,8 @@ fun LivePreviewCanvas(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 26.dp)
-                        .size(28.dp)
+                        .padding(bottom = 18.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(Color(0x33000000))
                         .border(1.dp, Color(0x55FFFFFF), CircleShape),
@@ -177,73 +238,9 @@ fun LivePreviewCanvas(
                         imageVector = Icons.Rounded.Fingerprint,
                         contentDescription = null,
                         tint = Color(0xAAFFFFFF),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
-            }
-
-            // Lock/Home Preview Toggle Pill
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 18.dp, end = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x990B1120))
-                    .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
-                    .clickable { onTogglePreviewMode() }
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = if (previewHomeScreen) Icons.Rounded.Home else Icons.Rounded.Lock,
-                    contentDescription = "Mode Preview",
-                    tint = Color.White,
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = if (previewHomeScreen) "Home" else "Lock",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Battery / 3D status indicator pill
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 18.dp, start = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x990B1120))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = if (config.parallaxEnabled) Icons.Rounded.ViewInAr else Icons.Rounded.BatteryChargingFull,
-                    contentDescription = null,
-                    tint = if (config.parallaxEnabled) Color(0xFF38BDF8) else Color(0xFF4ADE80),
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = if (config.parallaxEnabled) "3D" else "Eco",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            // Drag hint pill at bottom
-            if (!previewHomeScreen && !isProcessing) {
-                Text(
-                    text = "Geser jam langsung",
-                    color = Color(0xCCFFFFFF),
-                    fontSize = 9.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 6.dp)
-                )
             }
 
             // Processing overlay during AI subject segmentation
@@ -254,7 +251,7 @@ fun LivePreviewCanvas(
                         .background(Color(0xBB050811)),
                     contentAlignment = Alignment.Center
                 ) {
-                    androidx.compose.foundation.layout.Column(
+                    Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(16.dp)
@@ -273,6 +270,45 @@ fun LivePreviewCanvas(
                     }
                 }
             }
+        }
+
+        // Right side preview mode switch (Lock vs Home)
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF17253D))
+                    .border(0.8.dp, Color(0xFF3B82F6), RoundedCornerShape(12.dp))
+                    .clickable { onTogglePreviewMode() }
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (previewHomeScreen) Icons.Rounded.Home else Icons.Rounded.Lock,
+                    contentDescription = "Mode Preview",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = if (previewHomeScreen) "Home" else "Lock",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Text(
+                text = "Ketuk untuk\ncek Home",
+                color = Color(0xFF64748B),
+                fontSize = 9.sp,
+                lineHeight = 12.sp,
+                modifier = Modifier.padding(start = 2.dp)
+            )
         }
     }
 }

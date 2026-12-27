@@ -3,28 +3,150 @@ package com.depthclock.wallpaper.engine
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import com.depthclock.wallpaper.model.WallpaperConfig
+import com.depthclock.wallpaper.model.ZoomOutFillMode
 import java.util.Calendar
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Shared 3-layer compositing engine used by BOTH the Live Wallpaper Service and the
  * in-app interactive Preview, guaranteeing exact 1:1 visual parity.
  *
- * Layer 1 (Back): Background photo + dim + radial vignette (parallax -0.4x)
- * Layer 2 (Mid):  iOS/HyperOS Clock & Date (parallax +0.15x; hidden on Home Screen if enabled)
- * Layer 3 (Front): Foreground cutout subject (parallax +1.0x when depthEnabled)
+ * Layer 0 (Ambient): Blur Extend / Photo Gradient / AMOLED Black fill when zoomed out (< 100%)
+ * Layer 1 (Back):    Sharp background photo + dim + radial vignette (parallax -0.45x)
+ * Layer 2 (Mid):     iOS/HyperOS Clock & Date (parallax +0.20x; hidden on Home Screen if enabled)
+ * Layer 3 (Front):   Foreground cutout subject (parallax +1.0x when depthEnabled)
  */
 object DepthRenderer {
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dstRect = RectF()
+    private val ambientRect = RectF()
+
+    data class EdgeColors(
+        val topColor: Int,
+        val bottomColor: Int
+    )
+
+    /**
+     * Computes the exact photoScale (< 1.0) needed to fit the entire width of a wider photo
+     * cleanly inside the target screen width without cropping left/right subjects.
+     */
+    fun computeFitWidthScale(srcW: Int, srcH: Int, dstW: Int, dstH: Int): Float {
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return 1.0f
+        val coverScale = max(dstW.toFloat() / srcW.toFloat(), dstH.toFloat() / srcH.toFloat())
+        val widthScale = dstW.toFloat() / srcW.toFloat()
+        return (widthScale / coverScale).coerceIn(0.40f, 1.0f)
+    }
+
+    /**
+     * Extracts average top & bottom edge colors of a photo for seamless zoom-out blending.
+     */
+    fun extractEdgeColors(source: Bitmap): EdgeColors {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return EdgeColors(Color.BLACK, Color.BLACK)
+        val topColor = averageBandColor(source, 0, max(1, h / 12))
+        val bottomColor = averageBandColor(source, max(0, h - max(1, h / 12)), h)
+        return EdgeColors(topColor, bottomColor)
+    }
+
+    private fun averageBandColor(bmp: Bitmap, yStart: Int, yEnd: Int): Int {
+        val w = bmp.width
+        val stepX = max(1, w / 24)
+        val stepY = max(1, (yEnd - yStart) / 6)
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var count = 0L
+        var y = yStart
+        while (y < yEnd) {
+            var x = 0
+            while (x < w) {
+                val p = bmp.getPixel(x, y)
+                r += Color.red(p)
+                g += Color.green(p)
+                b += Color.blue(p)
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (count == 0L) return Color.BLACK
+        return Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
+    }
+
+    /**
+     * Generates a tiny, ultra-lightweight (~25 KB RAM) blurred ambient backdrop bitmap
+     * used for seamless iOS-style wallpaper extension when the user zooms out below 100%.
+     */
+    fun createBlurredBackdrop(source: Bitmap): Bitmap {
+        val smallW = 54
+        val smallH = max(54, (smallW.toFloat() * source.height / max(1, source.width)).roundToInt().coerceIn(54, 128))
+        val scaled = Bitmap.createScaledBitmap(source, smallW, smallH, true)
+        val pixels = IntArray(smallW * smallH)
+        val tmp = IntArray(smallW * smallH)
+        scaled.getPixels(pixels, 0, smallW, 0, 0, smallW, smallH)
+
+        // 3-pass separable box blur (radius 4) -> smooth gaussian-like bokeh in < 2ms
+        val radius = 4
+        repeat(3) {
+            // Horizontal pass
+            for (y in 0 until smallH) {
+                val row = y * smallW
+                for (x in 0 until smallW) {
+                    var sr = 0
+                    var sg = 0
+                    var sb = 0
+                    var cnt = 0
+                    val x0 = max(0, x - radius)
+                    val x1 = min(smallW - 1, x + radius)
+                    for (kx in x0..x1) {
+                        val p = pixels[row + kx]
+                        sr += (p ushr 16) and 0xFF
+                        sg += (p ushr 8) and 0xFF
+                        sb += p and 0xFF
+                        cnt++
+                    }
+                    tmp[row + x] = (0xFF shl 24) or ((sr / cnt) shl 16) or ((sg / cnt) shl 8) or (sb / cnt)
+                }
+            }
+            // Vertical pass
+            for (x in 0 until smallW) {
+                for (y in 0 until smallH) {
+                    var sr = 0
+                    var sg = 0
+                    var sb = 0
+                    var cnt = 0
+                    val y0 = max(0, y - radius)
+                    val y1 = min(smallH - 1, y + radius)
+                    for (ky in y0..y1) {
+                        val p = tmp[ky * smallW + x]
+                        sr += (p ushr 16) and 0xFF
+                        sg += (p ushr 8) and 0xFF
+                        sb += p and 0xFF
+                        cnt++
+                    }
+                    pixels[y * smallW + x] = (0xFF shl 24) or ((sr / cnt) shl 16) or ((sg / cnt) shl 8) or (sb / cnt)
+                }
+            }
+        }
+
+        val out = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.RGB_565)
+        out.setPixels(pixels, 0, smallW, 0, 0, smallW, smallH)
+        if (scaled !== source && !scaled.isRecycled) {
+            scaled.recycle()
+        }
+        return out
+    }
 
     fun render(
         canvas: Canvas,
@@ -36,6 +158,8 @@ object DepthRenderer {
         calendar: Calendar,
         adaptivePrimary: Int? = null,
         adaptiveSecondary: Int? = null,
+        blurredBackdrop: Bitmap? = null,
+        edgeColors: EdgeColors? = null,
         tiltX: Float = 0f, // Normalized -1f..1f
         tiltY: Float = 0f, // Normalized -1f..1f
         isHomeScreen: Boolean = false
@@ -58,14 +182,14 @@ object DepthRenderer {
         val fgShiftX = tiltX * maxShiftPx * 1.00f
         val fgShiftY = tiltY * maxShiftPx * 1.00f
 
-        // Extra zoom margin when parallax is enabled so edges never expose black borders
-        val parallaxOverscan = if (config.parallaxEnabled) {
+        // Extra zoom margin when parallax is enabled so full-screen photos never expose black edges
+        val parallaxOverscan = if (config.parallaxEnabled && config.photoScale >= 0.99f) {
             1f + 0.09f * config.parallaxIntensity
         } else {
             1f
         }
 
-        // LAYER 1: Background image
+        // LAYER 1: Background image (with seamless zoom-out ambient fill when needed)
         if (background != null && !background.isRecycled) {
             computeCropRect(
                 srcW = background.width,
@@ -79,7 +203,31 @@ object DepthRenderer {
                 shiftY = bgShiftY,
                 outRect = dstRect
             )
+
+            val hasExposedEdge = dstRect.left > 0.5f ||
+                dstRect.top > 0.5f ||
+                dstRect.right < width - 0.5f ||
+                dstRect.bottom < height - 0.5f
+
+            if (hasExposedEdge) {
+                drawZoomOutAmbientFill(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    fillMode = config.zoomOutFillMode,
+                    blurredBackdrop = blurredBackdrop,
+                    edgeColors = edgeColors,
+                    shiftX = bgShiftX * 0.6f,
+                    shiftY = bgShiftY * 0.6f
+                )
+            }
+
             canvas.drawBitmap(background, null, dstRect, bitmapPaint)
+
+            // Smooth feather blend over exposed top/bottom edges for iOS-like seamless extension
+            if (hasExposedEdge && config.zoomOutFillMode != ZoomOutFillMode.AMOLED_BLACK && edgeColors != null) {
+                drawEdgeFeathers(canvas, width, height, dstRect, edgeColors)
+            }
         }
 
         // Background dim (improves clock legibility & saves AMOLED battery on Galaxy S23)
@@ -134,7 +282,7 @@ object DepthRenderer {
             )
         }
 
-        // LAYER 3: Foreground subject cutout (creates the true Depth illusion above the clock!)
+        // LAYER 3: Foreground subject cutout (exact same dstRect so alignment stays pixel-perfect at any zoom!)
         if (config.depthEnabled && foreground != null && !foreground.isRecycled) {
             computeCropRect(
                 srcW = foreground.width,
@@ -162,6 +310,124 @@ object DepthRenderer {
         }
     }
 
+    private fun drawZoomOutAmbientFill(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        fillMode: ZoomOutFillMode,
+        blurredBackdrop: Bitmap?,
+        edgeColors: EdgeColors?,
+        shiftX: Float,
+        shiftY: Float
+    ) {
+        when (fillMode) {
+            ZoomOutFillMode.AMOLED_BLACK -> {
+                canvas.drawColor(Color.BLACK)
+            }
+            ZoomOutFillMode.GRADIENT_MATCH -> {
+                val top = edgeColors?.topColor ?: Color.parseColor("#111827")
+                val bot = edgeColors?.bottomColor ?: Color.parseColor("#020617")
+                overlayPaint.shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    top, bot,
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), overlayPaint)
+                overlayPaint.shader = null
+            }
+            ZoomOutFillMode.BLUR_EXTEND -> {
+                if (blurredBackdrop != null && !blurredBackdrop.isRecycled) {
+                    computeCropRect(
+                        srcW = blurredBackdrop.width,
+                        srcH = blurredBackdrop.height,
+                        dstW = width,
+                        dstH = height,
+                        userScale = 1.12f,
+                        offsetX = 0f,
+                        offsetY = 0f,
+                        shiftX = shiftX,
+                        shiftY = shiftY,
+                        outRect = ambientRect
+                    )
+                    canvas.drawBitmap(blurredBackdrop, null, ambientRect, bitmapPaint)
+                    // Subtle tint so blurred ambient sits softly behind the sharp photo
+                    overlayPaint.shader = null
+                    overlayPaint.color = Color.argb(48, 0, 0, 0)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), overlayPaint)
+                } else if (edgeColors != null) {
+                    overlayPaint.shader = LinearGradient(
+                        0f, 0f, 0f, height.toFloat(),
+                        edgeColors.topColor, edgeColors.bottomColor,
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), overlayPaint)
+                    overlayPaint.shader = null
+                }
+            }
+        }
+    }
+
+    private fun drawEdgeFeathers(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        photoRect: RectF,
+        edgeColors: EdgeColors
+    ) {
+        val featherH = (height * 0.055f).coerceAtMost(photoRect.height() * 0.22f)
+        if (featherH <= 2f) return
+
+        // Top seam blend
+        if (photoRect.top > 0.5f) {
+            val topSolid = Color.argb(
+                215,
+                Color.red(edgeColors.topColor),
+                Color.green(edgeColors.topColor),
+                Color.blue(edgeColors.topColor)
+            )
+            overlayPaint.shader = LinearGradient(
+                0f, photoRect.top - featherH * 0.35f,
+                0f, photoRect.top + featherH,
+                intArrayOf(Color.TRANSPARENT, topSolid, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.35f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(
+                0f,
+                photoRect.top - featherH * 0.35f,
+                width.toFloat(),
+                photoRect.top + featherH,
+                overlayPaint
+            )
+            overlayPaint.shader = null
+        }
+
+        // Bottom seam blend
+        if (photoRect.bottom < height - 0.5f) {
+            val botSolid = Color.argb(
+                215,
+                Color.red(edgeColors.bottomColor),
+                Color.green(edgeColors.bottomColor),
+                Color.blue(edgeColors.bottomColor)
+            )
+            overlayPaint.shader = LinearGradient(
+                0f, photoRect.bottom - featherH,
+                0f, photoRect.bottom + featherH * 0.35f,
+                intArrayOf(Color.TRANSPARENT, botSolid, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(
+                0f,
+                photoRect.bottom - featherH,
+                width.toFloat(),
+                photoRect.bottom + featherH * 0.35f,
+                overlayPaint
+            )
+            overlayPaint.shader = null
+        }
+    }
+
     private fun computeCropRect(
         srcW: Int,
         srcH: Int,
@@ -182,9 +448,12 @@ object DepthRenderer {
         val extraW = max(0f, drawW - dstW)
         val extraH = max(0f, drawH - dstH)
 
-        // Allow panning cleanly within bounds plus slight room for depth positioning
-        val panX = offsetX * max(extraW * 0.5f, dstW * 0.35f)
-        val panY = offsetY * max(extraH * 0.5f, dstH * 0.35f)
+        // Full reach to image edges when cropped, plus generous repositioning when zoomed out
+        val panRangeX = max(extraW * 0.5f, dstW * 0.45f)
+        val panRangeY = max(extraH * 0.5f, dstH * 0.45f)
+
+        val panX = offsetX * panRangeX
+        val panY = offsetY * panRangeY
 
         val left = (dstW - drawW) / 2f + panX + shiftX
         val top = (dstH - drawH) / 2f + panY + shiftY

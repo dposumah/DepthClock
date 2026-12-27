@@ -36,6 +36,12 @@ enum class WallpaperSource(val displayName: String) {
     USER_PHOTO("Foto Galeri")
 }
 
+enum class ZoomOutFillMode(val displayName: String) {
+    BLUR_EXTEND("Blur Halus"),
+    GRADIENT_MATCH("Gradien Foto"),
+    AMOLED_BLACK("Hitam AMOLED")
+}
+
 data class WallpaperConfig(
     val source: WallpaperSource = WallpaperSource.DEMO_MOUNTAIN,
     val depthEnabled: Boolean = true,
@@ -44,6 +50,7 @@ data class WallpaperConfig(
     val photoScale: Float = 1.0f,
     val photoOffsetX: Float = 0.0f,
     val photoOffsetY: Float = 0.0f,
+    val zoomOutFillMode: ZoomOutFillMode = ZoomOutFillMode.BLUR_EXTEND,
     val backgroundDim: Float = 0.10f,
     val vignetteStrength: Float = 0.25f,
 
@@ -84,6 +91,7 @@ data class WallpaperConfig(
             put("photoScale", photoScale.toDouble())
             put("photoOffsetX", photoOffsetX.toDouble())
             put("photoOffsetY", photoOffsetY.toDouble())
+            put("zoomOutFillMode", zoomOutFillMode.name)
             put("backgroundDim", backgroundDim.toDouble())
             put("vignetteStrength", vignetteStrength.toDouble())
             put("clockPreset", clockPreset.name)
@@ -121,9 +129,10 @@ data class WallpaperConfig(
                     depthEnabled = obj.optBoolean("depthEnabled", true),
                     maskThreshold = obj.optDouble("maskThreshold", 0.55).toFloat().coerceIn(0.15f, 0.90f),
                     maskFeather = obj.optDouble("maskFeather", 0.25).toFloat().coerceIn(0.0f, 1.0f),
-                    photoScale = obj.optDouble("photoScale", 1.0).toFloat().coerceIn(1.0f, 1.8f),
-                    photoOffsetX = obj.optDouble("photoOffsetX", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
-                    photoOffsetY = obj.optDouble("photoOffsetY", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
+                    photoScale = obj.optDouble("photoScale", 1.0).toFloat().coerceIn(0.40f, 1.80f),
+                    photoOffsetX = obj.optDouble("photoOffsetX", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
+                    photoOffsetY = obj.optDouble("photoOffsetY", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
+                    zoomOutFillMode = enumOrDefault(obj.optString("zoomOutFillMode"), ZoomOutFillMode.BLUR_EXTEND),
                     backgroundDim = obj.optDouble("backgroundDim", 0.10).toFloat().coerceIn(0.0f, 0.65f),
                     vignetteStrength = obj.optDouble("vignetteStrength", 0.25).toFloat().coerceIn(0.0f, 0.85f),
                     clockPreset = enumOrDefault(obj.optString("clockPreset"), ClockPreset.IOS_CLASSIC),

@@ -63,6 +63,8 @@ class DepthWallpaperService : WallpaperService() {
 
         private var bgBitmap: Bitmap? = null
         private var fgBitmap: Bitmap? = null
+        private var blurredBackdrop: Bitmap? = null
+        private var edgeColors: DepthRenderer.EdgeColors? = null
         private var adaptivePrimary: Int? = null
         private var adaptiveSecondary: Int? = null
 
@@ -239,6 +241,8 @@ class DepthWallpaperService : WallpaperService() {
                 val palette = ColorPaletteExtractor.extract(bmp)
                 adaptivePrimary = palette.primaryColor
                 adaptiveSecondary = palette.secondaryColor
+                blurredBackdrop = DepthRenderer.createBlurredBackdrop(bmp)
+                edgeColors = DepthRenderer.extractEdgeColors(bmp)
             }
 
             loadedSource = config.source
@@ -248,8 +252,11 @@ class DepthWallpaperService : WallpaperService() {
         private fun releaseBitmaps() {
             bgBitmap?.let { if (!it.isRecycled) it.recycle() }
             fgBitmap?.let { if (!it.isRecycled) it.recycle() }
+            blurredBackdrop?.let { if (!it.isRecycled) it.recycle() }
             bgBitmap = null
             fgBitmap = null
+            blurredBackdrop = null
+            edgeColors = null
         }
 
         private fun isParallaxAllowedNow(): Boolean {
@@ -372,6 +379,8 @@ class DepthWallpaperService : WallpaperService() {
                         calendar = Calendar.getInstance(),
                         adaptivePrimary = adaptivePrimary,
                         adaptiveSecondary = adaptiveSecondary,
+                        blurredBackdrop = blurredBackdrop,
+                        edgeColors = edgeColors,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         isHomeScreen = isCurrentlyHomeScreen()

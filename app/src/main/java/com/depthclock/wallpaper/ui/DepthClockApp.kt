@@ -25,9 +25,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.depthclock.wallpaper.data.WallpaperRepository
 import com.depthclock.wallpaper.engine.ColorPaletteExtractor
 import com.depthclock.wallpaper.engine.DemoWallpaperGenerator
+import com.depthclock.wallpaper.engine.DepthRenderer
 import com.depthclock.wallpaper.engine.SubjectSegmenterHelper
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
@@ -85,6 +86,8 @@ fun DepthClockApp() {
     var config by remember { mutableStateOf(repository.loadConfig()) }
     var bgBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var fgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
+    var edgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
     var adaptivePrimary by remember { mutableStateOf<Int?>(null) }
     var adaptiveSecondary by remember { mutableStateOf<Int?>(null) }
     var hasUserPhoto by remember { mutableStateOf(repository.hasUserPhoto()) }
@@ -119,9 +122,17 @@ fun DepthClockApp() {
         bgBitmap = loaded.first
         fgBitmap = loaded.second
         loaded.first?.let { bmp ->
-            val palette = withContext(Dispatchers.Default) { ColorPaletteExtractor.extract(bmp) }
-            adaptivePrimary = palette.primaryColor
-            adaptiveSecondary = palette.secondaryColor
+            val derived = withContext(Dispatchers.Default) {
+                Triple(
+                    ColorPaletteExtractor.extract(bmp),
+                    DepthRenderer.createBlurredBackdrop(bmp),
+                    DepthRenderer.extractEdgeColors(bmp)
+                )
+            }
+            adaptivePrimary = derived.first.primaryColor
+            adaptiveSecondary = derived.first.secondaryColor
+            blurredBackdrop = derived.second
+            edgeColors = derived.third
         }
     }
 
@@ -154,13 +165,19 @@ fun DepthClockApp() {
                     repository.saveRawConfidenceMask(seg.rawConfidenceMask)
                     repository.saveUserForeground(seg.foregroundCutout)
                 }
-                val palette = withContext(Dispatchers.Default) {
-                    ColorPaletteExtractor.extract(seg.background)
+                val derived = withContext(Dispatchers.Default) {
+                    Triple(
+                        ColorPaletteExtractor.extract(seg.background),
+                        DepthRenderer.createBlurredBackdrop(seg.background),
+                        DepthRenderer.extractEdgeColors(seg.background)
+                    )
                 }
                 bgBitmap = seg.background
                 fgBitmap = seg.foregroundCutout
-                adaptivePrimary = palette.primaryColor
-                adaptiveSecondary = palette.secondaryColor
+                adaptivePrimary = derived.first.primaryColor
+                adaptiveSecondary = derived.first.secondaryColor
+                blurredBackdrop = derived.second
+                edgeColors = derived.third
                 hasUserPhoto = true
                 hasRawMask = true
                 statusBanner = seg.message
@@ -269,7 +286,7 @@ fun DepthClockApp() {
             ) {
                 IconButton(onClick = { showSamsungGuide = true }) {
                     Icon(
-                        imageVector = Icons.Rounded.HelpOutline,
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                         contentDescription = "Panduan Samsung S23",
                         tint = Color(0xFF94A3B8)
                     )
@@ -293,13 +310,15 @@ fun DepthClockApp() {
             }
         }
 
-        // Upper Live Interactive S23 Preview (takes ~48% height)
+        // Upper Live Interactive S23 Preview (takes ~47% height)
         LivePreviewCanvas(
             config = config,
             background = bgBitmap,
             foreground = fgBitmap,
             adaptivePrimary = adaptivePrimary,
             adaptiveSecondary = adaptiveSecondary,
+            blurredBackdrop = blurredBackdrop,
+            edgeColors = edgeColors,
             isProcessing = isProcessing,
             processingMessage = processingMessage,
             previewHomeScreen = previewHomeScreen,
@@ -366,6 +385,23 @@ fun DepthClockApp() {
                             onSelectDemo = { src ->
                                 statusBanner = null
                                 updateConfig(config.copy(source = src))
+                            },
+                            onFitWidth = {
+                                val bmp = bgBitmap
+                                if (bmp != null) {
+                                    val fitScale = DepthRenderer.computeFitWidthScale(
+                                        srcW = bmp.width,
+                                        srcH = bmp.height,
+                                        dstW = 1080,
+                                        dstH = 2340
+                                    )
+                                    updateConfig(
+                                        config.copy(
+                                            photoScale = fitScale,
+                                            photoOffsetX = 0f
+                                        )
+                                    )
+                                }
                             },
                             onConfigChange = { updateConfig(it) },
                             onRebuildMask = { threshold, feather ->

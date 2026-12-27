@@ -1,11 +1,14 @@
 package com.depthclock.wallpaper
 
+import com.depthclock.wallpaper.engine.DepthRenderer
 import com.depthclock.wallpaper.model.ClockFillStyle
 import com.depthclock.wallpaper.model.ClockPreset
 import com.depthclock.wallpaper.model.DateFormatMode
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
+import com.depthclock.wallpaper.model.ZoomOutFillMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WallpaperConfigTest {
@@ -17,9 +20,10 @@ class WallpaperConfigTest {
             depthEnabled = false,
             maskThreshold = 0.68f,
             maskFeather = 0.40f,
-            photoScale = 1.25f,
-            photoOffsetX = -0.15f,
-            photoOffsetY = 0.22f,
+            photoScale = 0.58f,
+            photoOffsetX = -0.75f,
+            photoOffsetY = 0.82f,
+            zoomOutFillMode = ZoomOutFillMode.GRADIENT_MATCH,
             backgroundDim = 0.30f,
             vignetteStrength = 0.50f,
             clockPreset = ClockPreset.HYPEROS_MAGAZINE,
@@ -53,6 +57,9 @@ class WallpaperConfigTest {
         assertEquals(original.maskThreshold, restored.maskThreshold, 0.001f)
         assertEquals(original.maskFeather, restored.maskFeather, 0.001f)
         assertEquals(original.photoScale, restored.photoScale, 0.001f)
+        assertEquals(original.photoOffsetX, restored.photoOffsetX, 0.001f)
+        assertEquals(original.photoOffsetY, restored.photoOffsetY, 0.001f)
+        assertEquals(original.zoomOutFillMode, restored.zoomOutFillMode)
         assertEquals(original.clockPreset, restored.clockPreset)
         assertEquals(original.clockFillStyle, restored.clockFillStyle)
         assertEquals(original.clockWeight, restored.clockWeight)
@@ -75,11 +82,18 @@ class WallpaperConfigTest {
 
     @Test
     fun outOfRangeValuesAreClamped() {
-        val raw = """{"clockWeight":9999,"photoScale":50.0,"maskThreshold":-5.0,"clockPreset":"UNKNOWN"}"""
+        val raw = """{"clockWeight":9999,"photoScale":0.10,"maskThreshold":-5.0,"clockPreset":"UNKNOWN"}"""
         val cfg = WallpaperConfig.fromJsonString(raw)
         assertEquals(900, cfg.clockWeight)
-        assertEquals(1.8f, cfg.photoScale, 0.001f)
+        assertEquals(0.40f, cfg.photoScale, 0.001f)
         assertEquals(0.15f, cfg.maskThreshold, 0.001f)
         assertEquals(ClockPreset.IOS_CLASSIC, cfg.clockPreset)
+    }
+
+    @Test
+    fun fitWidthScaleZoomsOutWidePhotoForGalaxyS23() {
+        // 3:4 portrait photo on Galaxy S23 (1080x2340) should zoom out cleanly (~61.5%)
+        val scale = DepthRenderer.computeFitWidthScale(srcW = 1200, srcH = 1600, dstW = 1080, dstH = 2340)
+        assertTrue("Expected scale < 0.70, got $scale", scale in 0.55f..0.70f)
     }
 }

@@ -19,11 +19,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import com.depthclock.wallpaper.model.ClockPreset
 import com.depthclock.wallpaper.model.DateFormatMode
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
+import com.depthclock.wallpaper.model.ZoomOutFillMode
 import kotlin.math.roundToInt
 
 @Composable
@@ -62,6 +64,7 @@ fun PhotoAndDepthPanel(
     onPickPhoto: () -> Unit,
     onImportCutout: () -> Unit,
     onSelectDemo: (WallpaperSource) -> Unit,
+    onFitWidth: () -> Unit,
     onConfigChange: (WallpaperConfig) -> Unit,
     onRebuildMask: (threshold: Float, feather: Float) -> Unit
 ) {
@@ -179,46 +182,76 @@ fun PhotoAndDepthPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            SectionLabel("Posisi & Pencahayaan Foto")
-            OutlinedButton(
-                onClick = {
-                    onConfigChange(
-                        config.copy(
-                            photoScale = 1.0f,
-                            photoOffsetX = 0.0f,
-                            photoOffsetY = 0.0f,
-                            backgroundDim = 0.10f,
-                            vignetteStrength = 0.25f
+            SectionLabel("Posisi & Zoom Foto")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilledTonalButton(
+                    onClick = onFitWidth,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding
+                ) {
+                    Icon(Icons.Rounded.FitScreen, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Pas Lebar", fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onConfigChange(
+                            config.copy(
+                                photoScale = 1.0f,
+                                photoOffsetX = 0.0f,
+                                photoOffsetY = 0.0f,
+                                backgroundDim = 0.10f,
+                                vignetteStrength = 0.25f
+                            )
                         )
-                    )
-                },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = ButtonDefaults.TextButtonContentPadding
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Reset", fontSize = 11.sp)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", fontSize = 11.sp)
+                }
             }
         }
 
         SettingSliderRow(
-            label = "Zoom Foto",
+            label = "Zoom Foto (40% – 180%)",
             value = config.photoScale,
-            valueRange = 1.0f..1.75f,
+            valueRange = 0.40f..1.80f,
             valueLabel = "${(config.photoScale * 100).roundToInt()}%",
             onValueChange = { onConfigChange(config.copy(photoScale = it)) }
         )
+
+        if (config.photoScale < 0.995f || kotlin.math.abs(config.photoOffsetY) > 0.05f || kotlin.math.abs(config.photoOffsetX) > 0.05f) {
+            SectionLabel("Pengisi Latar Saat Zoom Out (ala iOS Extend)")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ZoomOutFillMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = config.zoomOutFillMode == mode,
+                        onClick = { onConfigChange(config.copy(zoomOutFillMode = mode)) },
+                        label = { Text(mode.displayName, fontSize = 12.sp) }
+                    )
+                }
+            }
+        }
+
         SettingSliderRow(
             label = "Geser Vertikal Foto",
             value = config.photoOffsetY,
-            valueRange = -0.45f..0.45f,
+            valueRange = -1.0f..1.0f,
             valueLabel = "${(config.photoOffsetY * 100).roundToInt()}",
             onValueChange = { onConfigChange(config.copy(photoOffsetY = it)) }
         )
         SettingSliderRow(
             label = "Geser Horizontal Foto",
             value = config.photoOffsetX,
-            valueRange = -0.45f..0.45f,
+            valueRange = -1.0f..1.0f,
             valueLabel = "${(config.photoOffsetX * 100).roundToInt()}",
             onValueChange = { onConfigChange(config.copy(photoOffsetX = it)) }
         )
@@ -589,7 +622,7 @@ fun BatteryAndS23Panel(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Icon(Icons.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Panduan Setup Samsung Galaxy S23", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }

@@ -68,16 +68,16 @@ fun SamsungGuideSheet(
 
             GuideStepCard(
                 number = "2",
-                title = "Sembunyikan Jam Bawaan One UI (Agar Tidak Dobel)",
-                body = "Android tidak mengizinkan aplikasi menghapus jam bawaan sistem secara otomatis. Di Samsung S23:\n" +
-                    "• Cara terbaik: Buka Galaxy Store → Good Lock → LockStar → sembunyikan/hapus widget jam bawaan di Lock Screen.\n" +
-                    "• Tanpa Good Lock: Tekan & tahan Layar Kunci → pilih gaya jam paling kecil/tipis lalu geser ke pojok atas atau bawah."
+                title = "Hilangkan Jam Bawaan One UI 7/8/9 (Agar Tidak Dobel)",
+                body = "Karena LockStar versi baru tidak lagi punya tombol hapus jam, gunakan salah satu dari 2 cara aman ini:\n" +
+                    "• Cara 1 (Paling Mudah — Trik Transparansi 0%): Tekan & tahan Layar Kunci → ketuk jam bawaan → pilih gaya font satu warna → geser Warna ke paling kanan (ikon pelangi / More colors) → tarik slider Transparansi ke 0% → perkecil & geser ke pojok → Selesai.\n" +
+                    "• Cara 2 (Good Lock → ClockFace): Buka Good Lock → ClockFace → buat jam Lock Screen baru → hapus elemen jam atau atur opasitasnya ke 0% → Terapkan."
             )
 
             GuideStepCard(
                 number = "3",
-                title = "Tips Foto & Hemat Baterai S23",
-                body = "• Pilih foto dengan subjek jelas di tengah/bawah dan langit atau ruang kosong di atas (orang, hewan, mobil, gunung, gedung).\n" +
+                title = "Tips Foto Lebar & Hemat Baterai S23",
+                body = "• Untuk foto keluarga / foto lebar, ketuk tombol 'Pas Lebar' atau turunkan Zoom Foto di bawah 100%, lalu pilih 'Blur Halus' agar bagian atas menyatu alami ala iOS.\n" +
                     "• Biarkan '3D Parallax' nonaktif jika ingin konsumsi baterai nyaris 0% (render 1x/menit saja).\n" +
                     "• Pastikan DepthClock tidak masuk daftar 'Aplikasi tidur dalam (Deep sleeping apps)' di Pengaturan → Baterai agar jam selalu tepat waktu."
             )
