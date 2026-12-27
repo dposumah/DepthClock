@@ -1,0 +1,392 @@
+package com.depthclock.wallpaper.service
+
+import android.app.KeyguardManager
+import android.app.WallpaperManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.service.wallpaper.WallpaperService
+import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
+import com.depthclock.wallpaper.data.WallpaperRepository
+import com.depthclock.wallpaper.engine.ColorPaletteExtractor
+import com.depthclock.wallpaper.engine.DemoWallpaperGenerator
+import com.depthclock.wallpaper.engine.DepthRenderer
+import com.depthclock.wallpaper.model.WallpaperConfig
+import com.depthclock.wallpaper.model.WallpaperSource
+import java.util.Calendar
+import kotlin.math.abs
+
+/**
+ * Ultra battery-efficient Live Wallpaper Service tailored for Samsung Galaxy S23.
+ *
+ * Power-saving architecture:
+ * - Zero background render loop when Parallax is off (draws strictly 1x per minute via ACTION_TIME_TICK).
+ * - Hardware-accelerated Canvas compositing (lockHardwareCanvas).
+ * - Optional 3D gyro parallax automatically unregisters when invisible, pauses in Power Saver mode,
+ *   caps redraw rate (~24fps), and sleeps immediately when the phone is held still.
+ * - Pre-scaled RGB_565 background caching cuts memory usage in half.
+ */
+class DepthWallpaperService : WallpaperService() {
+
+    override fun onCreateEngine(): Engine = DepthEngine()
+
+    inner class DepthEngine : Engine(), SensorEventListener {
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val repository by lazy { WallpaperRepository(applicationContext) }
+        private val sensorManager by lazy {
+            getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        }
+        private val powerManager by lazy {
+            getSystemService(Context.POWER_SERVICE) as? PowerManager
+        }
+        private val keyguardManager by lazy {
+            getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        }
+
+        private var config: WallpaperConfig = WallpaperConfig()
+        private var loadedSource: WallpaperSource? = null
+        private var loadedRevision: Long = -1L
+
+        private var bgBitmap: Bitmap? = null
+        private var fgBitmap: Bitmap? = null
+        private var adaptivePrimary: Int? = null
+        private var adaptiveSecondary: Int? = null
+
+        private var surfaceWidth: Int = 1080
+        private var surfaceHeight: Int = 2340
+        private var isSurfaceVisible: Boolean = false
+        private var receiversRegistered: Boolean = false
+        private var sensorRegistered: Boolean = false
+
+        // Parallax smoothing state
+        private var baselinePitch: Float? = null
+        private var baselineRoll: Float? = null
+        private var smoothTiltX: Float = 0f
+        private var smoothTiltY: Float = 0f
+        private var lastRenderedTiltX: Float = 0f
+        private var lastRenderedTiltY: Float = 0f
+        private var lastParallaxFrameMs: Long = 0L
+
+        private val rotationMatrix = FloatArray(9)
+        private val orientationAngles = FloatArray(3)
+
+        private val systemReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_TIME_TICK,
+                    Intent.ACTION_TIME_CHANGED,
+                    Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_USER_PRESENT,
+                    Intent.ACTION_SCREEN_ON -> {
+                        if (isSurfaceVisible) {
+                            drawFrame()
+                        }
+                    }
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                        updateSensorRegistration()
+                        if (isSurfaceVisible) {
+                            drawFrame()
+                        }
+                    }
+                }
+            }
+        }
+
+        private val configReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == WallpaperRepository.ACTION_CONFIG_UPDATED) {
+                    reloadConfigAndAssets()
+                    updateSensorRegistration()
+                    if (isSurfaceVisible) {
+                        drawFrame()
+                    }
+                }
+            }
+        }
+
+        override fun onCreate(surfaceHolder: SurfaceHolder?) {
+            super.onCreate(surfaceHolder)
+            reloadConfigAndAssets()
+            registerReceivers()
+        }
+
+        override fun onSurfaceChanged(
+            holder: SurfaceHolder?,
+            format: Int,
+            width: Int,
+            height: Int
+        ) {
+            super.onSurfaceChanged(holder, format, width, height)
+            val sizeChanged = (width != surfaceWidth || height != surfaceHeight)
+            surfaceWidth = width.coerceAtLeast(1)
+            surfaceHeight = height.coerceAtLeast(1)
+            if (sizeChanged && config.source != WallpaperSource.USER_PHOTO) {
+                loadedSource = null // regenerate procedural demo at exact surface resolution
+                reloadAssetsIfNeeded()
+            }
+            drawFrame()
+        }
+
+        override fun onVisibilityChanged(visible: Boolean) {
+            super.onVisibilityChanged(visible)
+            isSurfaceVisible = visible
+            if (visible) {
+                // Re-sync config in case user edited settings while wallpaper was hidden
+                reloadConfigAndAssets()
+                baselinePitch = null
+                baselineRoll = null
+                updateSensorRegistration()
+                drawFrame()
+            } else {
+                unregisterSensor()
+            }
+        }
+
+        override fun onSurfaceDestroyed(holder: SurfaceHolder?) {
+            super.onSurfaceDestroyed(holder)
+            isSurfaceVisible = false
+            unregisterSensor()
+        }
+
+        override fun onDestroy() {
+            super.onDestroy()
+            isSurfaceVisible = false
+            unregisterSensor()
+            unregisterReceivers()
+            mainHandler.removeCallbacksAndMessages(null)
+            releaseBitmaps()
+        }
+
+        private fun registerReceivers() {
+            if (receiversRegistered) return
+            val sysFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            ContextCompat.registerReceiver(
+                applicationContext,
+                systemReceiver,
+                sysFilter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+
+            val cfgFilter = IntentFilter(WallpaperRepository.ACTION_CONFIG_UPDATED)
+            ContextCompat.registerReceiver(
+                applicationContext,
+                configReceiver,
+                cfgFilter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiversRegistered = true
+        }
+
+        private fun unregisterReceivers() {
+            if (!receiversRegistered) return
+            try {
+                applicationContext.unregisterReceiver(systemReceiver)
+            } catch (_: Exception) {
+            }
+            try {
+                applicationContext.unregisterReceiver(configReceiver)
+            } catch (_: Exception) {
+            }
+            receiversRegistered = false
+        }
+
+        private fun reloadConfigAndAssets() {
+            config = repository.loadConfig()
+            reloadAssetsIfNeeded()
+        }
+
+        private fun reloadAssetsIfNeeded() {
+            if (loadedSource == config.source && loadedRevision == config.imageRevision && bgBitmap != null) {
+                return
+            }
+            releaseBitmaps()
+
+            if (config.source == WallpaperSource.USER_PHOTO && repository.hasUserPhoto()) {
+                bgBitmap = repository.loadUserBackground(preferLowMemory = true)
+                fgBitmap = repository.loadUserForeground()
+            } else {
+                val pair = DemoWallpaperGenerator.generate(
+                    source = config.source,
+                    width = surfaceWidth.coerceIn(540, 1200),
+                    height = surfaceHeight.coerceIn(960, 2600)
+                )
+                bgBitmap = pair.background
+                fgBitmap = pair.foreground
+            }
+
+            bgBitmap?.let { bmp ->
+                val palette = ColorPaletteExtractor.extract(bmp)
+                adaptivePrimary = palette.primaryColor
+                adaptiveSecondary = palette.secondaryColor
+            }
+
+            loadedSource = config.source
+            loadedRevision = config.imageRevision
+        }
+
+        private fun releaseBitmaps() {
+            bgBitmap?.let { if (!it.isRecycled) it.recycle() }
+            fgBitmap?.let { if (!it.isRecycled) it.recycle() }
+            bgBitmap = null
+            fgBitmap = null
+        }
+
+        private fun isParallaxAllowedNow(): Boolean {
+            if (!isSurfaceVisible || !config.parallaxEnabled) return false
+            if (config.ultraBatterySaver && powerManager?.isPowerSaveMode == true) return false
+            return true
+        }
+
+        private fun updateSensorRegistration() {
+            if (isParallaxAllowedNow()) {
+                registerSensor()
+            } else {
+                unregisterSensor()
+                smoothTiltX = 0f
+                smoothTiltY = 0f
+                lastRenderedTiltX = 0f
+                lastRenderedTiltY = 0f
+            }
+        }
+
+        private fun registerSensor() {
+            if (sensorRegistered) return
+            val sm = sensorManager ?: return
+            // Prefer GAME_ROTATION_VECTOR (no magnetometer wakeups -> lower battery on S23!)
+            val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                ?: return
+            sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+            sensorRegistered = true
+        }
+
+        private fun unregisterSensor() {
+            if (!sensorRegistered) return
+            try {
+                sensorManager?.unregisterListener(this)
+            } catch (_: Exception) {
+            }
+            sensorRegistered = false
+        }
+
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (event == null || !isParallaxAllowedNow()) return
+
+            val now = SystemClock.uptimeMillis()
+            // Cap parallax frame updates to ~24 FPS (42ms) for ultra-low GPU/battery cost
+            if (now - lastParallaxFrameMs < 42L) return
+
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientationAngles)
+            val pitch = orientationAngles[1]
+            val roll = orientationAngles[2]
+
+            if (baselinePitch == null || baselineRoll == null) {
+                baselinePitch = pitch
+                baselineRoll = roll
+                return
+            }
+
+            // Slowly drift baseline so normal holding posture recenters naturally
+            val baseP = baselinePitch!!
+            val baseR = baselineRoll!!
+            baselinePitch = baseP + (pitch - baseP) * 0.03f
+            baselineRoll = baseR + (roll - baseR) * 0.03f
+
+            val targetX = ((roll - baseR) / 0.38f).coerceIn(-1f, 1f)
+            val targetY = ((pitch - baseP) / 0.38f).coerceIn(-1f, 1f)
+
+            smoothTiltX += (targetX - smoothTiltX) * 0.25f
+            smoothTiltY += (targetY - smoothTiltY) * 0.25f
+
+            // Auto-sleep: skip redraw entirely when phone is held still!
+            val delta = abs(smoothTiltX - lastRenderedTiltX) + abs(smoothTiltY - lastRenderedTiltY)
+            if (delta < 0.012f) return
+
+            lastRenderedTiltX = smoothTiltX
+            lastRenderedTiltY = smoothTiltY
+            lastParallaxFrameMs = now
+            drawFrame()
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+            // Not needed
+        }
+
+        private fun isCurrentlyHomeScreen(): Boolean {
+            if (isPreview) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val flags = wallpaperFlags
+                if (flags == WallpaperManager.FLAG_LOCK) return false
+                if (flags == WallpaperManager.FLAG_SYSTEM) {
+                    // If engine is dedicated to Home Screen only, treat as Home Screen
+                    return true
+                }
+            }
+            // Shared engine for both Lock & Home -> detect via KeyguardManager
+            return keyguardManager?.isKeyguardLocked == false
+        }
+
+        private fun drawFrame() {
+            val holder = surfaceHolder ?: return
+            if (!holder.surface.isValid) return
+
+            var canvas: Canvas? = null
+            try {
+                canvas = try {
+                    holder.lockHardwareCanvas()
+                } catch (_: Exception) {
+                    holder.lockCanvas()
+                }
+                if (canvas != null) {
+                    val tiltX = if (isParallaxAllowedNow()) smoothTiltX else 0f
+                    val tiltY = if (isParallaxAllowedNow()) smoothTiltY else 0f
+                    DepthRenderer.render(
+                        canvas = canvas,
+                        width = canvas.width,
+                        height = canvas.height,
+                        background = bgBitmap,
+                        foreground = fgBitmap,
+                        config = config,
+                        calendar = Calendar.getInstance(),
+                        adaptivePrimary = adaptivePrimary,
+                        adaptiveSecondary = adaptiveSecondary,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        isHomeScreen = isCurrentlyHomeScreen()
+                    )
+                }
+            } catch (_: Exception) {
+                // Surface may have been torn down mid-frame
+            } finally {
+                if (canvas != null) {
+                    try {
+                        holder.unlockCanvasAndPost(canvas)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DepthClock</string>
+    <string name="wallpaper_service_label">DepthClock Live</string>
+    <string name="wallpaper_description">Wallpaper efek depth hemat baterai dengan gaya jam ala iOS &amp; HyperOS untuk Samsung Galaxy S23.</string>
+</resources>

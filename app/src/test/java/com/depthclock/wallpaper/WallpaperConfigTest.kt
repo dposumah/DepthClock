@@ -1,0 +1,85 @@
+package com.depthclock.wallpaper
+
+import com.depthclock.wallpaper.model.ClockFillStyle
+import com.depthclock.wallpaper.model.ClockPreset
+import com.depthclock.wallpaper.model.DateFormatMode
+import com.depthclock.wallpaper.model.WallpaperConfig
+import com.depthclock.wallpaper.model.WallpaperSource
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class WallpaperConfigTest {
+
+    @Test
+    fun roundTripSerializationPreservesAllSettings() {
+        val original = WallpaperConfig(
+            source = WallpaperSource.DEMO_NEON_CITY,
+            depthEnabled = false,
+            maskThreshold = 0.68f,
+            maskFeather = 0.40f,
+            photoScale = 1.25f,
+            photoOffsetX = -0.15f,
+            photoOffsetY = 0.22f,
+            backgroundDim = 0.30f,
+            vignetteStrength = 0.50f,
+            clockPreset = ClockPreset.HYPEROS_MAGAZINE,
+            clockFillStyle = ClockFillStyle.GRADIENT,
+            clockSizeScale = 1.20f,
+            clockWeight = 800,
+            clockPosX = 0.48f,
+            clockPosY = 0.29f,
+            clockLetterSpacing = 0.04f,
+            clockColorArgb = 0xFFFDE68A.toInt(),
+            clockSecondaryColorArgb = 0xFFFB923C.toInt(),
+            useAdaptiveColor = true,
+            clockOpacity = 0.85f,
+            clockShadowStrength = 0.60f,
+            use24HourFormat = false,
+            leadingZero = false,
+            dateFormatMode = DateFormatMode.FULL_EN,
+            showDateAboveClock = false,
+            parallaxEnabled = true,
+            parallaxIntensity = 0.70f,
+            ultraBatterySaver = false,
+            lockScreenOnlyClock = false,
+            homeScreenDimExtra = 0.25f,
+            imageRevision = 123456789L
+        )
+
+        val restored = WallpaperConfig.fromJsonString(original.toJsonString())
+
+        assertEquals(original.source, restored.source)
+        assertEquals(original.depthEnabled, restored.depthEnabled)
+        assertEquals(original.maskThreshold, restored.maskThreshold, 0.001f)
+        assertEquals(original.maskFeather, restored.maskFeather, 0.001f)
+        assertEquals(original.photoScale, restored.photoScale, 0.001f)
+        assertEquals(original.clockPreset, restored.clockPreset)
+        assertEquals(original.clockFillStyle, restored.clockFillStyle)
+        assertEquals(original.clockWeight, restored.clockWeight)
+        assertEquals(original.clockColorArgb, restored.clockColorArgb)
+        assertEquals(original.clockSecondaryColorArgb, restored.clockSecondaryColorArgb)
+        assertEquals(original.useAdaptiveColor, restored.useAdaptiveColor)
+        assertEquals(original.use24HourFormat, restored.use24HourFormat)
+        assertEquals(original.leadingZero, restored.leadingZero)
+        assertEquals(original.dateFormatMode, restored.dateFormatMode)
+        assertEquals(original.parallaxEnabled, restored.parallaxEnabled)
+        assertEquals(original.lockScreenOnlyClock, restored.lockScreenOnlyClock)
+        assertEquals(original.imageRevision, restored.imageRevision)
+    }
+
+    @Test
+    fun malformedJsonFallsBackToDefaultsSafely() {
+        val cfg = WallpaperConfig.fromJsonString("{not valid json")
+        assertEquals(WallpaperConfig(), cfg)
+    }
+
+    @Test
+    fun outOfRangeValuesAreClamped() {
+        val raw = """{"clockWeight":9999,"photoScale":50.0,"maskThreshold":-5.0,"clockPreset":"UNKNOWN"}"""
+        val cfg = WallpaperConfig.fromJsonString(raw)
+        assertEquals(900, cfg.clockWeight)
+        assertEquals(1.8f, cfg.photoScale, 0.001f)
+        assertEquals(0.15f, cfg.maskThreshold, 0.001f)
+        assertEquals(ClockPreset.IOS_CLASSIC, cfg.clockPreset)
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clock digits behind peak (stylized 09) -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:fillAlpha="0.92"
+        android:pathData="M34,30 C27,30 23,35 23,44 C23,53 27,58 34,58 C41,58 45,53 45,44 C45,35 41,30 34,30 Z M34,35 C37.5,35 39.5,38 39.5,44 C39.5,50 37.5,53 34,53 C30.5,53 28.5,50 28.5,44 C28.5,38 30.5,35 34,35 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:fillAlpha="0.92"
+        android:pathData="M60,30 L78,30 L78,36 L65,58 L58.5,58 L71,36 L60,36 Z" />
+    <!-- Foreground mountain peak overlapping bottom of clock (Depth illusion) -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M18,86 L54,44 L90,86 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:fillAlpha="0.35"
+        android:pathData="M54,44 L66,86 L54,86 Z" />
+</vector>

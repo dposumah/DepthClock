@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="320dp"
+    android:viewportWidth="180"
+    android:viewportHeight="320">
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M0,0h180v320h-180z" />
+    <path
+        android:fillColor="#1D4ED8"
+        android:fillAlpha="0.35"
+        android:pathData="M90,105m-65,0a65,65 0,1 1,130 0a65,65 0,1 1,-130 0" />
+    <!-- Large clock silhouette -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:fillAlpha="0.9"
+        android:pathData="M48,72h32v56h-32z M100,72h32v56h-32z" />
+    <!-- Foreground peak overlapping clock -->
+    <path
+        android:fillColor="#020617"
+        android:pathData="M0,320 L90,108 L180,320 Z" />
+</vector>
