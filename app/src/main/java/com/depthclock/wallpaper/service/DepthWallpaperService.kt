@@ -24,6 +24,7 @@ import com.depthclock.wallpaper.data.WallpaperRepository
 import com.depthclock.wallpaper.engine.ColorPaletteExtractor
 import com.depthclock.wallpaper.engine.DemoWallpaperGenerator
 import com.depthclock.wallpaper.engine.DepthRenderer
+import com.depthclock.wallpaper.model.DecorationItem
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
 import java.util.Calendar
@@ -63,6 +64,7 @@ class DepthWallpaperService : WallpaperService() {
         private var loadedHomeRevision: Long = -1L
         private var loadedUseCustomHome: Boolean = false
         private var loadedFontRevision: Long = -1L
+        private var loadedDecorRevision: Long = -1L
 
         private var bgBitmap: Bitmap? = null
         private var fgBitmap: Bitmap? = null
@@ -78,6 +80,8 @@ class DepthWallpaperService : WallpaperService() {
         private var adaptiveSecondary: Int? = null
         private var customClockTypeface: android.graphics.Typeface? = null
         private var customDateTypeface: android.graphics.Typeface? = null
+        private var decorations: List<DecorationItem> = emptyList()
+        private var stickerBitmaps: Map<String, Bitmap> = emptyMap()
 
         private var surfaceWidth: Int = 1080
         private var surfaceHeight: Int = 2340
@@ -298,6 +302,22 @@ class DepthWallpaperService : WallpaperService() {
                 customDateTypeface = repository.loadCustomDateTypeface()
                 loadedFontRevision = config.fontRevision
             }
+
+            if (loadedDecorRevision != config.decorRevision) {
+                val newDecorations = repository.loadDecorations()
+                val newStickers = repository.loadStickerBitmaps(newDecorations)
+                releaseStickerBitmaps()
+                decorations = newDecorations
+                stickerBitmaps = newStickers
+                loadedDecorRevision = config.decorRevision
+            }
+        }
+
+        private fun releaseStickerBitmaps() {
+            stickerBitmaps.values.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            stickerBitmaps = emptyMap()
         }
 
         private fun releaseLockBitmaps() {
@@ -325,6 +345,7 @@ class DepthWallpaperService : WallpaperService() {
         private fun releaseBitmaps() {
             releaseLockBitmaps()
             releaseHomeBitmaps()
+            releaseStickerBitmaps()
         }
 
         private fun isParallaxAllowedNow(): Boolean {
@@ -451,6 +472,8 @@ class DepthWallpaperService : WallpaperService() {
                         homeAdaptiveSecondary = homeAdaptiveSecondary,
                         customClockTypeface = customClockTypeface,
                         customDateTypeface = customDateTypeface,
+                        decorations = decorations,
+                        stickerBitmaps = stickerBitmaps,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         isHomeScreen = isCurrentlyHomeScreen()

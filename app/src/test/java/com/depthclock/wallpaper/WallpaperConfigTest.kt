@@ -80,6 +80,7 @@ class WallpaperConfigTest {
             homeBlurAmount = 0.35f,
             homeImageRevision = 987654321L,
             fontRevision = 112233L,
+            decorRevision = 445566L,
             imageRevision = 123456789L
         )
 
@@ -107,8 +108,31 @@ class WallpaperConfigTest {
         assertEquals(original.homeClockPosY, restored.homeClockPosY, 0.001f)
         assertEquals(original.homeClockSizeScale, restored.homeClockSizeScale, 0.001f)
         assertEquals(original.fontRevision, restored.fontRevision)
+        assertEquals(original.decorRevision, restored.decorRevision)
         assertEquals(original.homeImageRevision, restored.homeImageRevision)
         assertEquals(original.imageRevision, restored.imageRevision)
+    }
+
+    @Test
+    fun allTenClockPresetsRoundTripCleanly() {
+        val expected = listOf(
+            ClockPreset.IOS_CLASSIC,
+            ClockPreset.IOS_TALL,
+            ClockPreset.IOS_EDITORIAL,
+            ClockPreset.IOS_GLASS,
+            ClockPreset.HYPEROS_MAGAZINE,
+            ClockPreset.HYPEROS_CLASSIC,
+            ClockPreset.HYPEROS_MINIMAL,
+            ClockPreset.PIXEL_DUO,
+            ClockPreset.NOTHING_DOT,
+            ClockPreset.FLIP_RETRO
+        )
+        assertEquals(expected, ClockPreset.entries)
+        expected.forEach { preset ->
+            val cfg = WallpaperConfig(clockPreset = preset)
+            val restored = WallpaperConfig.fromJsonString(cfg.toJsonString())
+            assertEquals(preset, restored.clockPreset)
+        }
     }
 
     @Test

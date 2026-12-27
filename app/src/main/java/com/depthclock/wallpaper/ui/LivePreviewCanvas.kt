@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.depthclock.wallpaper.engine.DepthRenderer
+import com.depthclock.wallpaper.model.DecorationItem
 import com.depthclock.wallpaper.model.WallpaperConfig
 import kotlinx.coroutines.delay
 import java.util.Calendar
@@ -72,6 +73,8 @@ fun LivePreviewCanvas(
     homeAdaptiveSecondary: Int?,
     customClockTypeface: android.graphics.Typeface?,
     customDateTypeface: android.graphics.Typeface?,
+    decorations: List<DecorationItem> = emptyList(),
+    stickerBitmaps: Map<String, Bitmap> = emptyMap(),
     isProcessing: Boolean,
     processingMessage: String,
     previewHomeScreen: Boolean,
@@ -224,6 +227,8 @@ fun LivePreviewCanvas(
                         homeAdaptiveSecondary = homeAdaptiveSecondary,
                         customClockTypeface = customClockTypeface,
                         customDateTypeface = customDateTypeface,
+                        decorations = decorations,
+                        stickerBitmaps = stickerBitmaps,
                         tiltX = demoTiltX,
                         tiltY = demoTiltY,
                         isHomeScreen = previewHomeScreen

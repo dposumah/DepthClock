@@ -62,8 +62,10 @@ fun SamsungGuideSheet(
 
             GuideStepCard(
                 number = "1",
-                title = "Terapkan Live Wallpaper",
-                body = "Ketuk tombol 'Terapkan' di pojok kanan atas, lalu pilih 'Layar kunci' (Lock screen) atau 'Layar utama dan layar kunci'. Jika memilih keduanya, aktifkan opsi 'Jam Khusus Layar Kunci' agar Home Screen tetap bersih."
+                title = "Terapkan ke Home Screen & Lock Screen",
+                body = "Ketuk 'Terapkan' di pojok kanan atas. Jika pratinjau Samsung One UI hanya menawarkan Layar Kunci, terapkan lewat:\n" +
+                    "Pengaturan → Wallpaper dan gaya → Ubah wallpaper → Wallpaper Live → DepthClock Live → pilih 'Layar utama dan Layar kunci'.\n" +
+                    "Aman! Wallpaper Live TIDAK akan menghapus atau mengubah susunan ikon aplikasi, folder, dock, maupun widget Home Screen Anda."
             )
 
             GuideStepCard(

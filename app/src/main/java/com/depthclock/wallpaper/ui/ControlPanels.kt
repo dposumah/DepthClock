@@ -294,10 +294,10 @@ fun PhotoAndDepthPanel(
 @Composable
 fun ClockStylePanel(
     config: WallpaperConfig,
-    editingDateSubTab: Boolean,
+    clockSubTab: Int,
     hasCustomClockFont: Boolean,
     hasCustomDateFont: Boolean,
-    onSelectDateSubTab: (Boolean) -> Unit,
+    onSelectClockSubTab: (Int) -> Unit,
     onImportClockFont: () -> Unit,
     onImportDateFont: () -> Unit,
     onConfigChange: (WallpaperConfig) -> Unit
@@ -309,7 +309,7 @@ fun ClockStylePanel(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Sub-tab switcher inside Jam tab (keeps bottom/top tab bar uncluttered at 5 tabs!)
+        // 3-way sub-tab switcher inside Jam tab (keeps main tab bar clean at 5 tabs: Lock | Jam | Hias | Home | S23!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -318,8 +318,8 @@ fun ClockStylePanel(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            listOf(false to "Jam & Font", true to "Hari & Tanggal").forEach { (isDate, title) ->
-                val selected = editingDateSubTab == isDate
+            listOf(0 to "Jam", 1 to "Tanggal", 2 to "Warna").forEach { (idx, title) ->
+                val selected = clockSubTab == idx
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -328,7 +328,7 @@ fun ClockStylePanel(
                             if (selected) MaterialTheme.colorScheme.primary
                             else Color.Transparent
                         )
-                        .clickable { onSelectDateSubTab(isDate) }
+                        .clickable { onSelectClockSubTab(idx) }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -342,8 +342,8 @@ fun ClockStylePanel(
             }
         }
 
-        if (!editingDateSubTab) {
-            SectionLabel("Pilih Preset Gaya iOS & HyperOS")
+        if (clockSubTab == 0) {
+            SectionLabel("Pilih Preset Gaya Jam (10 Gaya Populer)")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -352,9 +352,16 @@ fun ClockStylePanel(
             ) {
                 ClockPreset.entries.forEach { preset ->
                     val selected = config.clockPreset == preset
+                    val (badgeBg, badgeFg) = when (preset.badge) {
+                        "iOS", "iOS 26" -> Color(0x3360A5FA) to Color(0xFF93C5FD)
+                        "HyperOS" -> Color(0x33FB923C) to Color(0xFFFDBA74)
+                        "Pixel" -> Color(0x334ADE80) to Color(0xFF86EFAC)
+                        "Nothing" -> Color(0x33F43F5E) to Color(0xFFFDA4AF)
+                        else -> Color(0x33A78BFA) to Color(0xFFC4B5FD)
+                    }
                     Column(
                         modifier = Modifier
-                            .width(126.dp)
+                            .width(128.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -366,7 +373,10 @@ fun ClockStylePanel(
                                 shape = RoundedCornerShape(14.dp)
                             )
                             .clickable {
-                                val smartPosY = if (preset == ClockPreset.HYPEROS_MAGAZINE && config.clockPosY < 0.24f) {
+                                val smartPosY = if (
+                                    (preset == ClockPreset.HYPEROS_MAGAZINE || preset == ClockPreset.PIXEL_DUO) &&
+                                    config.clockPosY < 0.24f
+                                ) {
                                     0.25f
                                 } else {
                                     config.clockPosY
@@ -379,14 +389,12 @@ fun ClockStylePanel(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (preset.badge == "iOS") Color(0x3360A5FA) else Color(0x33FB923C)
-                                )
+                                .background(badgeBg)
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = preset.badge,
-                                color = if (preset.badge == "iOS") Color(0xFF93C5FD) else Color(0xFFFDBA74),
+                                color = badgeFg,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -500,7 +508,7 @@ fun ClockStylePanel(
                 checked = config.leadingZero,
                 onCheckedChange = { onConfigChange(config.copy(leadingZero = it)) }
             )
-        } else {
+        } else if (clockSubTab == 1) {
             // INDEPENDENT DAY & DATE EDITOR
             SectionLabel("Format Hari & Tanggal")
             Row(
@@ -685,6 +693,11 @@ fun ClockStylePanel(
                     onValueChange = { onConfigChange(config.copy(dateShadowStrength = it)) }
                 )
             }
+        } else {
+            ColorAndGlassContent(
+                config = config,
+                onConfigChange = onConfigChange
+            )
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -725,62 +738,70 @@ fun ColorAndGlassPanel(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SectionLabel("Efek Material Jam")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ClockFillStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = config.clockFillStyle == style,
-                    onClick = { onConfigChange(config.copy(clockFillStyle = style)) },
-                    label = { Text(style.displayName, fontSize = 12.sp) }
-                )
-            }
-        }
-
-        SettingSwitchRow(
-            title = "Warna Adaptif Otomatis",
-            subtitle = "Menyesuaikan warna jam secara harmonis dengan langit/latar foto",
-            checked = config.useAdaptiveColor,
-            onCheckedChange = { onConfigChange(config.copy(useAdaptiveColor = it)) }
-        )
-
-        if (!config.useAdaptiveColor) {
-            SectionLabel("Warna Utama")
-            ColorSwatchRow(
-                selectedArgb = config.clockColorArgb,
-                onSelect = { onConfigChange(config.copy(clockColorArgb = it)) }
-            )
-
-            if (config.clockFillStyle == ClockFillStyle.GRADIENT) {
-                SectionLabel("Warna Kedua (Gradien)")
-                ColorSwatchRow(
-                    selectedArgb = config.clockSecondaryColorArgb,
-                    onSelect = { onConfigChange(config.copy(clockSecondaryColorArgb = it)) }
-                )
-            }
-        }
-
-        SettingSliderRow(
-            label = "Opasitas / Transparansi Jam",
-            value = config.clockOpacity,
-            valueRange = 0.35f..1.0f,
-            valueLabel = "${(config.clockOpacity * 100).roundToInt()}%",
-            onValueChange = { onConfigChange(config.copy(clockOpacity = it)) }
-        )
-
-        SettingSliderRow(
-            label = "Bayangan Halus (Drop Shadow)",
-            value = config.clockShadowStrength,
-            valueRange = 0.0f..1.0f,
-            valueLabel = "${(config.clockShadowStrength * 100).roundToInt()}%",
-            onValueChange = { onConfigChange(config.copy(clockShadowStrength = it)) }
-        )
+        ColorAndGlassContent(config = config, onConfigChange = onConfigChange)
         Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun ColorAndGlassContent(
+    config: WallpaperConfig,
+    onConfigChange: (WallpaperConfig) -> Unit
+) {
+    SectionLabel("Efek Material Jam")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ClockFillStyle.entries.forEach { style ->
+            FilterChip(
+                selected = config.clockFillStyle == style,
+                onClick = { onConfigChange(config.copy(clockFillStyle = style)) },
+                label = { Text(style.displayName, fontSize = 12.sp) }
+            )
+        }
+    }
+
+    SettingSwitchRow(
+        title = "Warna Adaptif Otomatis",
+        subtitle = "Menyesuaikan warna jam secara harmonis dengan langit/latar foto",
+        checked = config.useAdaptiveColor,
+        onCheckedChange = { onConfigChange(config.copy(useAdaptiveColor = it)) }
+    )
+
+    if (!config.useAdaptiveColor) {
+        SectionLabel("Warna Utama")
+        ColorSwatchRow(
+            selectedArgb = config.clockColorArgb,
+            onSelect = { onConfigChange(config.copy(clockColorArgb = it)) }
+        )
+
+        if (config.clockFillStyle == ClockFillStyle.GRADIENT || config.clockPreset == ClockPreset.PIXEL_DUO) {
+            SectionLabel(if (config.clockPreset == ClockPreset.PIXEL_DUO) "Warna Menit (Pixel Duo)" else "Warna Kedua (Gradien)")
+            ColorSwatchRow(
+                selectedArgb = config.clockSecondaryColorArgb,
+                onSelect = { onConfigChange(config.copy(clockSecondaryColorArgb = it)) }
+            )
+        }
+    }
+
+    SettingSliderRow(
+        label = "Opasitas / Transparansi Jam",
+        value = config.clockOpacity,
+        valueRange = 0.35f..1.0f,
+        valueLabel = "${(config.clockOpacity * 100).roundToInt()}%",
+        onValueChange = { onConfigChange(config.copy(clockOpacity = it)) }
+    )
+
+    SettingSliderRow(
+        label = "Bayangan Halus (Drop Shadow)",
+        value = config.clockShadowStrength,
+        valueRange = 0.0f..1.0f,
+        valueLabel = "${(config.clockShadowStrength * 100).roundToInt()}%",
+        onValueChange = { onConfigChange(config.copy(clockShadowStrength = it)) }
+    )
 }
 
 @Composable
@@ -1133,7 +1154,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun ColorSwatchRow(
+internal fun ColorSwatchRow(
     selectedArgb: Int,
     onSelect: (Int) -> Unit
 ) {

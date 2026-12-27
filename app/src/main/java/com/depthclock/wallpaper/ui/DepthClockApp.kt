@@ -26,11 +26,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,17 +65,22 @@ import com.depthclock.wallpaper.engine.DemoWallpaperGenerator
 import com.depthclock.wallpaper.engine.DepthRenderer
 import com.depthclock.wallpaper.engine.SubjectSegmenterHelper
 import com.depthclock.wallpaper.model.ClockFontFamily
+import com.depthclock.wallpaper.model.DecorDepthLayer
+import com.depthclock.wallpaper.model.DecorTargetScreen
+import com.depthclock.wallpaper.model.DecorationItem
+import com.depthclock.wallpaper.model.DecorationType
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
 import com.depthclock.wallpaper.service.DepthWallpaperService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private enum class EditorTab(val label: String, val icon: ImageVector) {
     PHOTO("Lock", Icons.Rounded.Layers),
     CLOCK("Jam", Icons.Rounded.Schedule),
-    COLOR("Warna", Icons.Rounded.Palette),
+    DECOR("Hias", Icons.Rounded.AutoAwesome),
     HOME("Home", Icons.Rounded.Home),
     BATTERY("S23", Icons.Rounded.BatterySaver)
 }
@@ -114,12 +119,17 @@ fun DepthClockApp() {
     var hasCustomClockFont by remember { mutableStateOf(repository.hasCustomClockFont()) }
     var hasCustomDateFont by remember { mutableStateOf(repository.hasCustomDateFont()) }
 
+    // Free-placement Depth Decorations (icons, PNG stickers, text/emoji)
+    var decorations by remember { mutableStateOf<List<DecorationItem>>(emptyList()) }
+    var stickerBitmaps by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    var selectedDecorId by remember { mutableStateOf<String?>(null) }
+
     var isProcessing by remember { mutableStateOf(false) }
     var processingMessage by remember { mutableStateOf("") }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var editingDateSubTab by remember { mutableStateOf(false) }
+    var clockSubTab by remember { mutableIntStateOf(0) }
     var previewHomeScreen by remember { mutableStateOf(false) }
     var showSamsungGuide by remember { mutableStateOf(false) }
 
@@ -132,6 +142,14 @@ fun DepthClockApp() {
     fun updateConfig(newConfig: WallpaperConfig) {
         config = newConfig
         repository.saveConfig(newConfig, notifyWallpaper = true)
+    }
+
+    fun updateDecorations(newList: List<DecorationItem>) {
+        decorations = newList
+        repository.saveDecorations(newList, notifyWallpaper = false)
+        val bumped = config.copy(decorRevision = System.currentTimeMillis())
+        config = bumped
+        repository.saveConfig(bumped, notifyWallpaper = true)
     }
 
     // Load Lock Screen preview bitmaps whenever source changes
@@ -163,16 +181,21 @@ fun DepthClockApp() {
         }
     }
 
-    // Load dedicated Home Screen photo + depth cutout + custom fonts on startup
+    // Load dedicated Home Screen photo + depth cutout + custom fonts + decorations on startup
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val ctf = repository.loadCustomClockTypeface()
             val dtf = repository.loadCustomDateTypeface()
+            val savedDecor = repository.loadDecorations()
+            val loadedStickers = repository.loadStickerBitmaps(savedDecor)
             withContext(Dispatchers.Main) {
                 customClockTypeface = ctf
                 customDateTypeface = dtf
                 hasCustomClockFont = ctf != null
                 hasCustomDateFont = dtf != null
+                decorations = savedDecor
+                stickerBitmaps = loadedStickers
+                selectedDecorId = savedDecor.firstOrNull()?.id
             }
 
             if (repository.hasHomePhoto()) {
@@ -402,6 +425,50 @@ fun DepthClockApp() {
         }
     }
 
+    // PNG / transparent sticker importer for Hias tab (auto-downscaled to 512px for ultra-low RAM)
+    val pickStickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isProcessing = true
+            processingMessage = "Menambahkan stiker PNG..."
+            try {
+                val rawBmp = SubjectSegmenterHelper.loadScaledBitmapFromUri(context, uri)
+                val newId = UUID.randomUUID().toString().take(8)
+                val fileName = withContext(Dispatchers.IO) {
+                    repository.saveStickerBitmap(rawBmp, newId)
+                }
+                if (!rawBmp.isRecycled) rawBmp.recycle()
+                val newItem = DecorationItem(
+                    id = newId,
+                    type = DecorationType.PNG_STICKER,
+                    imageFileName = fileName,
+                    posX = 0.50f,
+                    posY = 0.30f,
+                    sizeScale = 1.0f,
+                    depthLayer = DecorDepthLayer.BEHIND_SUBJECT,
+                    targetScreen = if (previewHomeScreen) DecorTargetScreen.HOME_ONLY else DecorTargetScreen.LOCK_ONLY
+                )
+                val savedMap = withContext(Dispatchers.IO) {
+                    repository.loadStickerBitmaps(listOf(newItem))
+                }
+                stickerBitmaps = stickerBitmaps + savedMap
+                selectedDecorId = newItem.id
+                updateDecorations(decorations + newItem)
+                Toast.makeText(context, "Stiker PNG ditambahkan! Seret untuk mengatur posisi.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Gagal memuat stiker: ${e.localizedMessage ?: "format tidak didukung"}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
     fun openMaskBrushEditor(isForHome: Boolean) {
         val currentBg = if (isForHome) homeBgBitmap else bgBitmap
         if (currentBg == null) return
@@ -449,26 +516,33 @@ fun DepthClockApp() {
         }
     }
 
-    // Decide what dragging directly on the preview moves (Day/Date, Home Clock, or Lock Clock!)
-    val isDraggingDate = !previewHomeScreen &&
+    // Decide what dragging directly on the preview moves (Decoration, Day/Date, Home Clock, or Lock Clock!)
+    val selectedDecor = decorations.firstOrNull { it.id == selectedDecorId }
+    val isDraggingDecor = EditorTab.entries[selectedTab] == EditorTab.DECOR && selectedDecor != null
+    val isDraggingDate = !isDraggingDecor &&
+        !previewHomeScreen &&
         EditorTab.entries[selectedTab] == EditorTab.CLOCK &&
-        editingDateSubTab &&
+        clockSubTab == 1 &&
         config.dateFreePosition
-    val isDraggingHomeClock = previewHomeScreen &&
+    val isDraggingHomeClock = !isDraggingDecor &&
+        previewHomeScreen &&
         config.useCustomHomeWallpaper &&
         homeBgBitmap != null
 
     val dragLabel = when {
+        isDraggingDecor -> "Seret hias"
         isDraggingDate -> "Seret tgl"
         isDraggingHomeClock -> "Seret jam"
         else -> "Seret jam"
     }
     val dragPosX = when {
+        isDraggingDecor -> selectedDecor?.posX ?: 0.50f
         isDraggingDate -> config.datePosX
         isDraggingHomeClock -> config.homeClockPosX
         else -> config.clockPosX
     }
     val dragPosY = when {
+        isDraggingDecor -> selectedDecor?.posY ?: 0.28f
         isDraggingDate -> config.datePosY
         isDraggingHomeClock -> config.homeClockPosY
         else -> config.clockPosY
@@ -551,6 +625,8 @@ fun DepthClockApp() {
                 homeAdaptiveSecondary = homeAdaptiveSecondary,
                 customClockTypeface = customClockTypeface,
                 customDateTypeface = customDateTypeface,
+                decorations = decorations,
+                stickerBitmaps = stickerBitmaps,
                 isProcessing = isProcessing,
                 processingMessage = processingMessage,
                 previewHomeScreen = previewHomeScreen,
@@ -560,6 +636,19 @@ fun DepthClockApp() {
                 onTogglePreviewMode = { previewHomeScreen = !previewHomeScreen },
                 onTargetDragged = { nx, ny ->
                     when {
+                        isDraggingDecor && selectedDecor != null -> {
+                            val updated = decorations.map { item ->
+                                if (item.id == selectedDecor.id) {
+                                    item.copy(
+                                        posX = nx.coerceIn(0.05f, 0.95f),
+                                        posY = ny.coerceIn(0.05f, 0.95f)
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                            updateDecorations(updated)
+                        }
                         isDraggingDate -> updateConfig(config.copy(datePosX = nx, datePosY = ny))
                         isDraggingHomeClock -> updateConfig(
                             config.copy(
@@ -603,8 +692,8 @@ fun DepthClockApp() {
                                     selectedTab = idx
                                     when (tab) {
                                         EditorTab.HOME -> previewHomeScreen = true
-                                        EditorTab.PHOTO, EditorTab.CLOCK, EditorTab.COLOR -> previewHomeScreen = false
-                                        EditorTab.BATTERY -> Unit
+                                        EditorTab.PHOTO, EditorTab.CLOCK -> previewHomeScreen = false
+                                        EditorTab.DECOR, EditorTab.BATTERY -> Unit
                                     }
                                 },
                                 text = {
@@ -686,18 +775,78 @@ fun DepthClockApp() {
 
                             EditorTab.CLOCK -> ClockStylePanel(
                                 config = config,
-                                editingDateSubTab = editingDateSubTab,
+                                clockSubTab = clockSubTab,
                                 hasCustomClockFont = hasCustomClockFont,
                                 hasCustomDateFont = hasCustomDateFont,
-                                onSelectDateSubTab = { editingDateSubTab = it },
+                                onSelectClockSubTab = { clockSubTab = it },
                                 onImportClockFont = { pickClockFontLauncher.launch("*/*") },
                                 onImportDateFont = { pickDateFontLauncher.launch("*/*") },
                                 onConfigChange = { updateConfig(it) }
                             )
 
-                            EditorTab.COLOR -> ColorAndGlassPanel(
-                                config = config,
-                                onConfigChange = { updateConfig(it) }
+                            EditorTab.DECOR -> DecorationsPanel(
+                                decorations = decorations,
+                                stickerBitmaps = stickerBitmaps,
+                                selectedId = selectedDecorId,
+                                previewHomeScreen = previewHomeScreen,
+                                onSelect = { selectedDecorId = it },
+                                onAddIcon = { preset ->
+                                    val offsetIdx = decorations.size % 5
+                                    val item = DecorationItem(
+                                        id = UUID.randomUUID().toString().take(8),
+                                        type = DecorationType.ICON,
+                                        iconPreset = preset,
+                                        posX = (0.32f + offsetIdx * 0.09f).coerceIn(0.15f, 0.85f),
+                                        posY = (0.20f + (offsetIdx % 3) * 0.08f).coerceIn(0.12f, 0.72f),
+                                        depthLayer = DecorDepthLayer.BEHIND_SUBJECT,
+                                        targetScreen = if (previewHomeScreen) DecorTargetScreen.HOME_ONLY else DecorTargetScreen.LOCK_ONLY
+                                    )
+                                    selectedDecorId = item.id
+                                    updateDecorations(decorations + item)
+                                },
+                                onAddTextEmoji = { text ->
+                                    val item = DecorationItem(
+                                        id = UUID.randomUUID().toString().take(8),
+                                        type = DecorationType.TEXT_EMOJI,
+                                        text = text,
+                                        posX = 0.50f,
+                                        posY = 0.24f,
+                                        sizeScale = 1.0f,
+                                        depthLayer = DecorDepthLayer.BEHIND_SUBJECT,
+                                        targetScreen = if (previewHomeScreen) DecorTargetScreen.HOME_ONLY else DecorTargetScreen.LOCK_ONLY
+                                    )
+                                    selectedDecorId = item.id
+                                    updateDecorations(decorations + item)
+                                },
+                                onImportPngSticker = { pickStickerLauncher.launch("image/*") },
+                                onUpdateItem = { updatedItem ->
+                                    updateDecorations(
+                                        decorations.map { if (it.id == updatedItem.id) updatedItem else it }
+                                    )
+                                },
+                                onDuplicateItem = { src ->
+                                    val dup = src.copy(
+                                        id = UUID.randomUUID().toString().take(8),
+                                        posX = (src.posX + 0.08f).coerceIn(0.05f, 0.95f),
+                                        posY = (src.posY + 0.06f).coerceIn(0.05f, 0.95f)
+                                    )
+                                    selectedDecorId = dup.id
+                                    updateDecorations(decorations + dup)
+                                },
+                                onDeleteItem = { target ->
+                                    val remaining = decorations.filterNot { it.id == target.id }
+                                    if (target.imageFileName.isNotEmpty() && remaining.none { it.imageFileName == target.imageFileName }) {
+                                        val fileToDelete = target.imageFileName
+                                        stickerBitmaps = stickerBitmaps - fileToDelete
+                                        scope.launch(Dispatchers.IO) {
+                                            repository.deleteStickerFile(fileToDelete)
+                                        }
+                                    }
+                                    if (selectedDecorId == target.id) {
+                                        selectedDecorId = remaining.firstOrNull()?.id
+                                    }
+                                    updateDecorations(remaining)
+                                }
                             )
 
                             EditorTab.HOME -> HomeScreenPanel(
@@ -775,6 +924,8 @@ fun DepthClockApp() {
                     edgeColors = if (maskBrushIsForHome) homeEdgeColors else edgeColors,
                     customClockTypeface = customClockTypeface,
                     customDateTypeface = customDateTypeface,
+                    decorations = decorations,
+                    stickerBitmaps = stickerBitmaps,
                     isForHome = maskBrushIsForHome,
                     onDismiss = { showMaskBrushEditor = false },
                     onSaveEditedMask = { editedMask ->

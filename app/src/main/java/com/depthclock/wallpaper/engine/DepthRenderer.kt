@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import com.depthclock.wallpaper.model.DecorDepthLayer
+import com.depthclock.wallpaper.model.DecorationItem
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.ZoomOutFillMode
 import java.util.Calendar
@@ -16,13 +18,14 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Shared 3-layer compositing engine used by BOTH the Live Wallpaper Service and the
+ * Shared 4-layer compositing engine used by BOTH the Live Wallpaper Service and the
  * in-app interactive Preview, guaranteeing exact 1:1 visual parity.
  *
  * Layer 0 (Ambient): Blur Extend / Photo Gradient / AMOLED Black fill when zoomed out (< 100%)
  * Layer 1 (Back):    Sharp background photo + dim + radial vignette (parallax -0.45x)
- * Layer 2 (Mid):     iOS/HyperOS Clock & Date (parallax +0.20x; hidden on Home Screen if enabled)
+ * Layer 2 (Mid):     iOS/HyperOS/Pixel/Nothing/Retro Clock, Date & Behind-Subject Decorations (parallax +0.20x/+0.32x)
  * Layer 3 (Front):   Foreground cutout subject (parallax +1.0x when depthEnabled)
+ * Layer 4 (Top):     In-Front Decorations (parallax +1.28x) & Date (if not behind subject)
  */
 object DepthRenderer {
 
@@ -168,6 +171,8 @@ object DepthRenderer {
         homeAdaptiveSecondary: Int? = null,
         customClockTypeface: android.graphics.Typeface? = null,
         customDateTypeface: android.graphics.Typeface? = null,
+        decorations: List<DecorationItem> = emptyList(),
+        stickerBitmaps: Map<String, Bitmap> = emptyMap(),
         tiltX: Float = 0f, // Normalized -1f..1f
         tiltY: Float = 0f, // Normalized -1f..1f
         isHomeScreen: Boolean = false
@@ -338,6 +343,21 @@ object DepthRenderer {
             }
         }
 
+        // LAYER 2.5: Decorations placed BEHIND the subject cutout (depth parallax +0.32x)
+        if (decorations.isNotEmpty()) {
+            DecorationRenderer.drawLayer(
+                canvas = canvas,
+                width = width,
+                height = height,
+                decorations = decorations,
+                stickerBitmaps = stickerBitmaps,
+                layer = DecorDepthLayer.BEHIND_SUBJECT,
+                isHomeScreen = isHomeScreen,
+                parallaxShiftX = tiltX * maxShiftPx * 0.32f,
+                parallaxShiftY = tiltY * maxShiftPx * 0.32f
+            )
+        }
+
         // LAYER 3: Foreground subject cutout (works on BOTH Lock Screen & custom Home Screen!)
         if (activeDepthOn && activeFg != null && !activeFg.isRecycled) {
             if (!(isHomeScreen && config.homeBlurAmount > 0.15f)) {
@@ -355,6 +375,21 @@ object DepthRenderer {
                 )
                 canvas.drawBitmap(activeFg, null, dstRect, bitmapPaint)
             }
+        }
+
+        // LAYER 4: Decorations placed IN FRONT of the subject cutout (depth parallax +1.28x)
+        if (decorations.isNotEmpty()) {
+            DecorationRenderer.drawLayer(
+                canvas = canvas,
+                width = width,
+                height = height,
+                decorations = decorations,
+                stickerBitmaps = stickerBitmaps,
+                layer = DecorDepthLayer.IN_FRONT,
+                isHomeScreen = isHomeScreen,
+                parallaxShiftX = tiltX * maxShiftPx * 1.28f,
+                parallaxShiftY = tiltY * maxShiftPx * 1.28f
+            )
         }
 
         // Optional Day/Date drawn IN FRONT OF subject cutout for crisp legibility over hair/accessories

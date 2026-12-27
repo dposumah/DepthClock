@@ -8,11 +8,15 @@ enum class ClockPreset(
     val description: String
 ) {
     IOS_CLASSIC("iOS Classic", "iOS", "Bulat bersih & tebal khas iOS"),
+    IOS_TALL("iOS 26 Tall", "iOS 26", "Angka tinggi ramping memanjang vertikal"),
     IOS_EDITORIAL("iOS Serif", "iOS", "Serif elegan tinggi ala majalah"),
     IOS_GLASS("iOS Glass", "iOS", "Efek kaca bening & garis halus"),
     HYPEROS_MAGAZINE("HyperOS Stack", "HyperOS", "Jam 2 baris raksasa di belakang objek"),
     HYPEROS_CLASSIC("HyperOS Wide", "HyperOS", "Geometris lebar modern & tegas"),
-    HYPEROS_MINIMAL("HyperOS Side", "HyperOS", "Tata letak editorial dengan aksen")
+    HYPEROS_MINIMAL("HyperOS Side", "HyperOS", "Tata letak editorial dengan aksen"),
+    PIXEL_DUO("Pixel Duo", "Pixel", "2 baris tebal dengan 2 warna kontras"),
+    NOTHING_DOT("Nothing Dot", "Nothing", "Gaya titik-titik LED dot-matrix retro"),
+    FLIP_RETRO("Retro Flip", "Retro", "Kartu jam mekanis klasik split-flip")
 }
 
 enum class ClockFontFamily(
@@ -142,8 +146,9 @@ data class WallpaperConfig(
     val homeBlurAmount: Float = 0.0f,
     val homeImageRevision: Long = 0L,
 
-    // Revisions to bust cached assets/fonts cleanly
+    // Revisions to bust cached assets/fonts/decorations cleanly
     val fontRevision: Long = 0L,
+    val decorRevision: Long = 0L,
     val imageRevision: Long = 0L
 ) {
     fun toJsonString(): String {
@@ -213,6 +218,7 @@ data class WallpaperConfig(
             put("homeImageRevision", homeImageRevision)
 
             put("fontRevision", fontRevision)
+            put("decorRevision", decorRevision)
             put("imageRevision", imageRevision)
         }.toString()
     }
@@ -288,6 +294,7 @@ data class WallpaperConfig(
                     homeImageRevision = obj.optLong("homeImageRevision", 0L),
 
                     fontRevision = obj.optLong("fontRevision", 0L),
+                    decorRevision = obj.optLong("decorRevision", 0L),
                     imageRevision = obj.optLong("imageRevision", 0L)
                 )
             } catch (_: Exception) {

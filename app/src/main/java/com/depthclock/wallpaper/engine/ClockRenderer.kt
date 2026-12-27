@@ -154,6 +154,9 @@ object ClockRenderer {
             ClockPreset.IOS_CLASSIC -> drawIosClassic(
                 canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
+            ClockPreset.IOS_TALL -> drawIosTall(
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
+            )
             ClockPreset.IOS_EDITORIAL -> drawIosEditorial(
                 canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
@@ -167,6 +170,15 @@ object ClockRenderer {
                 canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.HYPEROS_MINIMAL -> drawHyperOsMinimal(
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
+            )
+            ClockPreset.PIXEL_DUO -> drawPixelDuo(
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
+            )
+            ClockPreset.NOTHING_DOT -> drawNothingDot(
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor
+            )
+            ClockPreset.FLIP_RETRO -> drawFlipRetro(
                 canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
         }
@@ -685,6 +697,262 @@ object ClockRenderer {
         val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.88f else baselineY + clockSize * 0.28f
         return DateAnchor(textLeft, dateY, dateSize, Paint.Align.LEFT, defaultPill = false)
     }
+
+    /**
+     * iOS 26 style tall & narrow stretched digits — maximizes dramatic Depth overlap behind hair/subjects.
+     */
+    private fun drawIosTall(
+        canvas: Canvas,
+        width: Int,
+        cx: Float,
+        cy: Float,
+        sizeScale: Float,
+        timeParts: TimeParts,
+        config: WallpaperConfig,
+        primaryColor: Int,
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.44f * sizeScale
+        val dateSize = width * 0.052f * sizeScale
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif-condensed", config.clockWeight, customClockTypeface)
+
+        val topY = cy - clockSize * 0.62f
+        val bottomY = cy + clockSize * 0.42f
+        val paint = Paint()
+        configureTextPaint(
+            paint, clockSize, tf,
+            config.clockLetterSpacing - 0.03f, 0.56f,
+            config, primaryColor, secondaryColor, topY, bottomY
+        )
+
+        val baselineY = cy + clockSize * 0.34f
+        val glassRim = config.clockFillStyle == ClockFillStyle.FROSTED_GLASS
+        drawOpticalTimeLine(canvas, cx, baselineY, timeParts, paint, glassRim, primaryColor, topY, bottomY, config.clockOpacity)
+
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.82f else baselineY + width * 0.075f * sizeScale
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
+    }
+
+    /**
+     * Google Pixel / Android 15-16 inspired two-tone stacked clock (HH in primary, mm in secondary).
+     */
+    private fun drawPixelDuo(
+        canvas: Canvas,
+        width: Int,
+        cx: Float,
+        cy: Float,
+        sizeScale: Float,
+        timeParts: TimeParts,
+        config: WallpaperConfig,
+        primaryColor: Int,
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.365f * sizeScale
+        val dateSize = width * 0.052f * sizeScale
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif", config.clockWeight.coerceAtLeast(700), customClockTypeface)
+
+        val lineGap = clockSize * 0.84f
+        val topBaseline = cy - lineGap * 0.14f
+        val botBaseline = topBaseline + lineGap
+
+        val hourTop = topBaseline - clockSize * 0.78f
+        val hourBot = topBaseline + clockSize * 0.08f
+        val minTop = botBaseline - clockSize * 0.78f
+        val minBot = botBaseline + clockSize * 0.08f
+
+        val hourPaint = Paint()
+        configureTextPaint(
+            hourPaint, clockSize, tf,
+            config.clockLetterSpacing - 0.02f, 0.98f,
+            config, primaryColor, secondaryColor, hourTop, hourBot
+        )
+        val minPaint = Paint()
+        configureTextPaint(
+            minPaint, clockSize, tf,
+            config.clockLetterSpacing - 0.02f, 0.98f,
+            config, secondaryColor, primaryColor, minTop, minBot
+        )
+
+        canvas.drawText(timeParts.hourStr, cx, topBaseline, hourPaint)
+        canvas.drawText(timeParts.minuteStr, cx, botBaseline, minPaint)
+
+        if (config.clockFillStyle == ClockFillStyle.FROSTED_GLASS) {
+            drawGlassSpecularOverlay(canvas, timeParts.hourStr, cx, topBaseline, hourPaint, primaryColor, hourTop, hourBot, config.clockOpacity)
+            drawGlassSpecularOverlay(canvas, timeParts.minuteStr, cx, botBaseline, minPaint, secondaryColor, minTop, minBot, config.clockOpacity)
+        }
+
+        val dateY = if (config.showDateAboveClock) topBaseline - clockSize * 0.88f else botBaseline + clockSize * 0.24f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
+    }
+
+    /**
+     * Nothing OS inspired procedural 5x7 LED dot-matrix clock (zero extra font bloat, razor-sharp on AMOLED).
+     */
+    private fun drawNothingDot(
+        canvas: Canvas,
+        width: Int,
+        cx: Float,
+        cy: Float,
+        sizeScale: Float,
+        timeParts: TimeParts,
+        config: WallpaperConfig,
+        primaryColor: Int,
+        secondaryColor: Int
+    ): DateAnchor {
+        val text = "${timeParts.hourStr}:${timeParts.minuteStr}"
+        val dotSpacing = (width * 0.032f * sizeScale).coerceIn(5f, 44f)
+        val dotRadius = dotSpacing * 0.39f
+        val charGap = dotSpacing * 1.15f
+        val colonCols = 1
+        val digitCols = 5
+
+        val totalColsWidth = text.fold(0f) { acc, ch ->
+            val cols = if (ch == ':') colonCols else digitCols
+            acc + cols * dotSpacing
+        } + (text.length - 1).coerceAtLeast(0) * charGap
+
+        val totalHeight = 7 * dotSpacing
+        val startX = cx - totalColsWidth / 2f + dotSpacing / 2f
+        val startY = cy - totalHeight / 2f + dotSpacing / 2f
+
+        val alphaInt = (config.clockOpacity * 255f).roundToInt().coerceIn(45, 255)
+        val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (config.clockFillStyle == ClockFillStyle.OUTLINE) {
+                style = Paint.Style.STROKE
+                strokeWidth = (dotRadius * 0.45f).coerceIn(1.2f, 4f)
+            } else {
+                style = Paint.Style.FILL
+            }
+            if (config.clockFillStyle == ClockFillStyle.GRADIENT) {
+                shader = LinearGradient(
+                    0f, startY - dotRadius, 0f, startY + totalHeight,
+                    applyAlpha(primaryColor, alphaInt),
+                    applyAlpha(secondaryColor, alphaInt),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                color = applyAlpha(primaryColor, alphaInt)
+            }
+            if (config.clockShadowStrength > 0.01f) {
+                val sa = (config.clockShadowStrength * 150f).roundToInt().coerceIn(0, 200)
+                setShadowLayer(dotSpacing * 0.45f * config.clockShadowStrength, 0f, dotSpacing * 0.12f, Color.argb(sa, 0, 0, 0))
+            }
+        }
+        val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = applyAlpha(primaryColor, (alphaInt * 0.11f).roundToInt())
+            style = Paint.Style.FILL
+        }
+
+        var cursorX = startX
+        for (ch in text) {
+            val pattern = DOT_MATRIX_5X7[ch] ?: DOT_MATRIX_5X7['0']!!
+            val cols = pattern[0].length
+            for (r in 0 until 7) {
+                val rowStr = pattern[r]
+                val dy = startY + r * dotSpacing
+                for (c in 0 until cols) {
+                    val dx = cursorX + c * dotSpacing
+                    if (rowStr[c] == '#') {
+                        canvas.drawCircle(dx, dy, dotRadius, activePaint)
+                    } else if (config.clockFillStyle != ClockFillStyle.OUTLINE) {
+                        canvas.drawCircle(dx, dy, dotRadius * 0.55f, ghostPaint)
+                    }
+                }
+            }
+            cursorX += cols * dotSpacing + charGap
+        }
+
+        val dateSize = width * 0.048f * sizeScale
+        val dateY = if (config.showDateAboveClock) startY - dotSpacing * 1.45f else startY + totalHeight + dotSpacing * 0.65f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
+    }
+
+    /**
+     * Retro mechanical split-flip clock cards for hours and minutes.
+     */
+    private fun drawFlipRetro(
+        canvas: Canvas,
+        width: Int,
+        cx: Float,
+        cy: Float,
+        sizeScale: Float,
+        timeParts: TimeParts,
+        config: WallpaperConfig,
+        primaryColor: Int,
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val cardW = width * 0.36f * sizeScale
+        val cardH = cardW * 0.96f
+        val gap = width * 0.036f * sizeScale
+        val corner = cardW * 0.14f
+
+        val leftRect = RectF(cx - gap / 2f - cardW, cy - cardH / 2f, cx - gap / 2f, cy + cardH / 2f)
+        val rightRect = RectF(cx + gap / 2f, cy - cardH / 2f, cx + gap / 2f + cardW, cy + cardH / 2f)
+
+        val cardAlpha = (config.clockOpacity * 215f).roundToInt().coerceIn(70, 235)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, leftRect.top, 0f, leftRect.bottom,
+                Color.argb(cardAlpha, 30, 38, 54),
+                Color.argb(cardAlpha, 12, 16, 24),
+                Shader.TileMode.CLAMP
+            )
+            style = Paint.Style.FILL
+            if (config.clockShadowStrength > 0.01f) {
+                val sa = (config.clockShadowStrength * 165f).roundToInt().coerceIn(0, 220)
+                setShadowLayer(cardW * 0.08f * config.clockShadowStrength, 0f, cardH * 0.04f, Color.argb(sa, 0, 0, 0))
+            }
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = applyAlpha(primaryColor, (config.clockOpacity * 90f).roundToInt().coerceIn(24, 120))
+            style = Paint.Style.STROKE
+            strokeWidth = (cardW * 0.012f).coerceIn(1.5f, 3.5f)
+        }
+        val hingePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((config.clockOpacity * 215f).roundToInt(), 2, 4, 8)
+            style = Paint.Style.STROKE
+            strokeWidth = (cardH * 0.022f).coerceIn(2.5f, 7f)
+        }
+
+        val clockSize = cardH * 0.68f
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif-condensed", config.clockWeight.coerceAtLeast(700), customClockTypeface)
+        val textPaint = Paint()
+        configureTextPaint(
+            textPaint, clockSize, tf,
+            config.clockLetterSpacing - 0.01f, 0.96f,
+            config, primaryColor, secondaryColor, leftRect.top, leftRect.bottom
+        )
+        val fm = textPaint.fontMetrics
+        val baselineY = cy - (fm.ascent + fm.descent) / 2f
+
+        listOf(leftRect to timeParts.hourStr, rightRect to timeParts.minuteStr).forEach { (rect, digits) ->
+            canvas.drawRoundRect(rect, corner, corner, bgPaint)
+            canvas.drawRoundRect(rect, corner, corner, borderPaint)
+            canvas.drawText(digits, rect.centerX(), baselineY, textPaint)
+            canvas.drawLine(rect.left + 2f, cy, rect.right - 2f, cy, hingePaint)
+        }
+
+        val dateSize = width * 0.048f * sizeScale
+        val dateY = if (config.showDateAboveClock) leftRect.top - cardH * 0.16f else leftRect.bottom + cardH * 0.24f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
+    }
+
+    private val DOT_MATRIX_5X7: Map<Char, Array<String>> = mapOf(
+        '0' to arrayOf(".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),
+        '1' to arrayOf("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
+        '2' to arrayOf(".###.", "#...#", "....#", "..##.", ".#...", "#....", "#####"),
+        '3' to arrayOf("####.", "....#", "....#", ".###.", "....#", "....#", "####."),
+        '4' to arrayOf("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
+        '5' to arrayOf("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
+        '6' to arrayOf(".###.", "#....", "####.", "#...#", "#...#", "#...#", ".###."),
+        '7' to arrayOf("#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."),
+        '8' to arrayOf(".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
+        '9' to arrayOf(".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."),
+        ':' to arrayOf(".", ".", "#", ".", "#", ".", ".")
+    )
 
     private fun applyAlpha(color: Int, alpha: Int): Int {
         return Color.argb(

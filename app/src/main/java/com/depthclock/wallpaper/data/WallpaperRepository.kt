@@ -25,6 +25,7 @@ class WallpaperRepository(context: Context) {
     private val prefs = storageContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val wallpaperDir: File = File(storageContext.filesDir, "depth_assets").apply { mkdirs() }
     private val fontDir: File = File(storageContext.filesDir, "depth_fonts").apply { mkdirs() }
+    private val stickerDir: File = File(storageContext.filesDir, "depth_stickers").apply { mkdirs() }
 
     private val backgroundFile: File get() = File(wallpaperDir, "user_bg.jpg")
     private val foregroundFile: File get() = File(wallpaperDir, "user_fg.png")
@@ -48,6 +49,64 @@ class WallpaperRepository(context: Context) {
         if (notifyWallpaper) {
             notifyWallpaperUpdated()
         }
+    }
+
+    fun loadDecorations(): List<com.depthclock.wallpaper.model.DecorationItem> {
+        return com.depthclock.wallpaper.model.DecorationItem.listFromJsonString(
+            prefs.getString(KEY_DECORATIONS_JSON, null)
+        )
+    }
+
+    fun saveDecorations(items: List<com.depthclock.wallpaper.model.DecorationItem>, notifyWallpaper: Boolean = true) {
+        prefs.edit().putString(
+            KEY_DECORATIONS_JSON,
+            com.depthclock.wallpaper.model.DecorationItem.listToJsonString(items)
+        ).apply()
+        if (notifyWallpaper) {
+            notifyWallpaperUpdated()
+        }
+    }
+
+    /**
+     * Saves an imported sticker PNG downscaled cleanly to max 512px for ultra-low RAM usage on S23.
+     */
+    fun saveStickerBitmap(bitmap: Bitmap, id: String): String {
+        val maxDim = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+        val scaled = if (maxDim > 512) {
+            val ratio = 512f / maxDim
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+        val fileName = "sticker_$id.png"
+        val dest = File(stickerDir, fileName)
+        savePng(scaled, dest, "$fileName.tmp")
+        if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
+        return fileName
+    }
+
+    fun loadStickerBitmaps(items: List<com.depthclock.wallpaper.model.DecorationItem>): Map<String, Bitmap> {
+        val map = mutableMapOf<String, Bitmap>()
+        for (item in items) {
+            val name = item.imageFileName
+            if (name.isEmpty() || map.containsKey(name)) continue
+            val f = File(stickerDir, name)
+            loadBitmap(f, preferLowMemory = false)?.let { bmp ->
+                map[name] = bmp
+            }
+        }
+        return map
+    }
+
+    fun deleteStickerFile(fileName: String) {
+        if (fileName.isBlank()) return
+        val f = File(stickerDir, fileName)
+        if (f.exists()) f.delete()
     }
 
     fun notifyWallpaperUpdated() {
@@ -337,6 +396,7 @@ class WallpaperRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "depthclock_prefs"
         private const val KEY_CONFIG_JSON = "config_json"
+        private const val KEY_DECORATIONS_JSON = "decorations_json"
         const val ACTION_CONFIG_UPDATED = "com.depthclock.wallpaper.ACTION_CONFIG_UPDATED"
     }
 }

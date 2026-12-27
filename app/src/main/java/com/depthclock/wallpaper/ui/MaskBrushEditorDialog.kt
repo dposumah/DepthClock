@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min as minDp
 import androidx.compose.ui.unit.sp
 import com.depthclock.wallpaper.engine.DepthRenderer
+import com.depthclock.wallpaper.model.DecorationItem
 import com.depthclock.wallpaper.model.WallpaperConfig
 import java.util.Calendar
 import kotlin.math.hypot
@@ -120,6 +121,8 @@ fun MaskBrushEditorDialog(
     edgeColors: DepthRenderer.EdgeColors?,
     customClockTypeface: android.graphics.Typeface? = null,
     customDateTypeface: android.graphics.Typeface? = null,
+    decorations: List<DecorationItem> = emptyList(),
+    stickerBitmaps: Map<String, Bitmap> = emptyMap(),
     isForHome: Boolean = false,
     onDismiss: () -> Unit,
     onSaveEditedMask: (Bitmap) -> Unit
@@ -652,6 +655,8 @@ fun MaskBrushEditorDialog(
                             homeAdaptiveSecondary = if (isForHome) adaptiveSecondary else null,
                             customClockTypeface = customClockTypeface,
                             customDateTypeface = customDateTypeface,
+                            decorations = decorations,
+                            stickerBitmaps = stickerBitmaps,
                             isHomeScreen = isForHome
                         )
 
@@ -741,6 +746,8 @@ fun MaskBrushEditorDialog(
                                     homeAdaptiveSecondary = if (isForHome) adaptiveSecondary else null,
                                     customClockTypeface = customClockTypeface,
                                     customDateTypeface = customDateTypeface,
+                                    decorations = decorations,
+                                    stickerBitmaps = stickerBitmaps,
                                     isHomeScreen = isForHome
                                 )
 
