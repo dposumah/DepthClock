@@ -6,16 +6,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
+import android.graphics.Typeface
+import android.net.Uri
 import com.depthclock.wallpaper.model.WallpaperConfig
 import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Stores wallpaper configuration and pre-processed background/foreground bitmaps
- * inside device-protected storage when available so Live Wallpaper works smoothly
- * even right after reboot (directBootAware).
+ * Stores wallpaper configuration, pre-processed Lock/Home depth bitmaps, and optional
+ * imported custom font files (.ttf/.otf) inside device-protected storage.
  */
 class WallpaperRepository(context: Context) {
 
@@ -25,12 +24,20 @@ class WallpaperRepository(context: Context) {
 
     private val prefs = storageContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val wallpaperDir: File = File(storageContext.filesDir, "depth_assets").apply { mkdirs() }
+    private val fontDir: File = File(storageContext.filesDir, "depth_fonts").apply { mkdirs() }
 
     private val backgroundFile: File get() = File(wallpaperDir, "user_bg.jpg")
     private val foregroundFile: File get() = File(wallpaperDir, "user_fg.png")
     private val rawMaskFile: File get() = File(wallpaperDir, "user_mask_alpha.png")
     private val aiBackupMaskFile: File get() = File(wallpaperDir, "user_mask_ai_orig.png")
+
     private val homeBackgroundFile: File get() = File(wallpaperDir, "home_bg.jpg")
+    private val homeForegroundFile: File get() = File(wallpaperDir, "home_fg.png")
+    private val homeRawMaskFile: File get() = File(wallpaperDir, "home_mask_alpha.png")
+    private val homeAiBackupMaskFile: File get() = File(wallpaperDir, "home_mask_ai_orig.png")
+
+    private val customClockFontFile: File get() = File(fontDir, "custom_clock_font.ttf")
+    private val customDateFontFile: File get() = File(fontDir, "custom_date_font.ttf")
 
     fun loadConfig(): WallpaperConfig {
         return WallpaperConfig.fromJsonString(prefs.getString(KEY_CONFIG_JSON, null))
@@ -48,60 +55,92 @@ class WallpaperRepository(context: Context) {
         appContext.sendBroadcast(intent)
     }
 
+    // ---- Lock & Home presence checks ----
     fun hasUserPhoto(): Boolean = backgroundFile.exists()
-
     fun hasUserForeground(): Boolean = foregroundFile.exists()
-
     fun hasRawMask(): Boolean = rawMaskFile.exists()
 
     fun hasHomePhoto(): Boolean = homeBackgroundFile.exists()
+    fun hasHomeForeground(): Boolean = homeForegroundFile.exists()
+    fun hasHomeRawMask(): Boolean = homeRawMaskFile.exists()
 
-    fun saveUserBackground(bitmap: Bitmap) {
-        val tmp = File(wallpaperDir, "user_bg.tmp.jpg")
-        FileOutputStream(tmp).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        }
-        tmp.renameTo(backgroundFile)
-    }
+    fun hasCustomClockFont(): Boolean = customClockFontFile.exists()
+    fun hasCustomDateFont(): Boolean = customDateFontFile.exists()
 
-    fun saveHomeBackground(bitmap: Bitmap) {
-        val tmp = File(wallpaperDir, "home_bg.tmp.jpg")
-        FileOutputStream(tmp).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        }
-        tmp.renameTo(homeBackgroundFile)
-    }
+    // ---- Custom Font import & loading ----
+    fun importFontFromUri(uri: Uri, forDate: Boolean): Boolean {
+        val target = if (forDate) customDateFontFile else customClockFontFile
+        val tmp = File(fontDir, if (forDate) "date_font.tmp" else "clock_font.tmp")
+        return try {
+            val resolver = appContext.contentResolver
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        // Guard against huge accidentally picked files (12 MB cap)
+                        if (total > 12L * 1024L * 1024L) {
+                            tmp.delete()
+                            return false
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            } ?: return false
 
-    fun saveUserForeground(bitmap: Bitmap) {
-        val tmp = File(wallpaperDir, "user_fg.tmp.png")
-        FileOutputStream(tmp).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-        tmp.renameTo(foregroundFile)
-    }
-
-    fun saveRawConfidenceMask(alphaBitmap: Bitmap, alsoSaveAiBackup: Boolean = true) {
-        val tmp = File(wallpaperDir, "user_mask_alpha.tmp.png")
-        FileOutputStream(tmp).use { out ->
-            alphaBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-        tmp.renameTo(rawMaskFile)
-        if (alsoSaveAiBackup) {
-            val tmpBak = File(wallpaperDir, "user_mask_ai_orig.tmp.png")
-            FileOutputStream(tmpBak).use { out ->
-                alphaBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            // Verify Android can actually parse the font file before committing
+            val parsed = Typeface.createFromFile(tmp)
+            if (parsed == null) {
+                tmp.delete()
+                return false
             }
-            tmpBak.renameTo(aiBackupMaskFile)
+            tmp.renameTo(target)
+            true
+        } catch (_: Exception) {
+            if (tmp.exists()) tmp.delete()
+            false
         }
     }
 
+    fun loadCustomClockTypeface(): Typeface? {
+        if (!customClockFontFile.exists()) return null
+        return try {
+            Typeface.createFromFile(customClockFontFile)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun loadCustomDateTypeface(): Typeface? {
+        if (!customDateFontFile.exists()) return null
+        return try {
+            Typeface.createFromFile(customDateFontFile)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---- Lock Screen Bitmap storage ----
+    fun saveUserBackground(bitmap: Bitmap) = saveJpeg(bitmap, backgroundFile, "user_bg.tmp.jpg")
+    fun saveUserForeground(bitmap: Bitmap) = savePng(bitmap, foregroundFile, "user_fg.tmp.png")
+    fun saveRawConfidenceMask(alphaBitmap: Bitmap, alsoSaveAiBackup: Boolean = true) {
+        savePng(alphaBitmap, rawMaskFile, "user_mask_alpha.tmp.png")
+        if (alsoSaveAiBackup) {
+            savePng(alphaBitmap, aiBackupMaskFile, "user_mask_ai_orig.tmp.png")
+        }
+    }
+
+    fun loadUserBackground(preferLowMemory: Boolean = true): Bitmap? =
+        loadBitmap(backgroundFile, preferLowMemory)
+
+    fun loadUserForeground(): Bitmap? = loadBitmap(foregroundFile, preferLowMemory = false)
+    fun loadRawConfidenceMask(): Bitmap? = loadBitmap(rawMaskFile, preferLowMemory = false)
     fun loadAiBackupMask(): Bitmap? {
         val target = if (aiBackupMaskFile.exists()) aiBackupMaskFile else rawMaskFile
-        if (!target.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeFile(target.absolutePath, opts)
+        return loadBitmap(target, preferLowMemory = false)
     }
 
     fun clearRawMask() {
@@ -109,45 +148,27 @@ class WallpaperRepository(context: Context) {
         if (aiBackupMaskFile.exists()) aiBackupMaskFile.delete()
     }
 
-    /**
-     * Loads the user's background using RGB_565 when opaque to halve RAM usage on Galaxy S23.
-     */
-    fun loadUserBackground(preferLowMemory: Boolean = true): Bitmap? {
-        if (!backgroundFile.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = if (preferLowMemory) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+    // ---- Dedicated Home Screen Bitmap storage (v1.4.0 Depth enabled!) ----
+    fun saveHomeBackground(bitmap: Bitmap) = saveJpeg(bitmap, homeBackgroundFile, "home_bg.tmp.jpg")
+    fun saveHomeForeground(bitmap: Bitmap) = savePng(bitmap, homeForegroundFile, "home_fg.tmp.png")
+    fun saveHomeRawConfidenceMask(alphaBitmap: Bitmap, alsoSaveAiBackup: Boolean = true) {
+        savePng(alphaBitmap, homeRawMaskFile, "home_mask_alpha.tmp.png")
+        if (alsoSaveAiBackup) {
+            savePng(alphaBitmap, homeAiBackupMaskFile, "home_mask_ai_orig.tmp.png")
         }
-        return BitmapFactory.decodeFile(backgroundFile.absolutePath, opts)
     }
 
-    fun loadHomeBackground(preferLowMemory: Boolean = true): Bitmap? {
-        if (!homeBackgroundFile.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = if (preferLowMemory) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeFile(homeBackgroundFile.absolutePath, opts)
+    fun loadHomeBackground(preferLowMemory: Boolean = true): Bitmap? =
+        loadBitmap(homeBackgroundFile, preferLowMemory)
+
+    fun loadHomeForeground(): Bitmap? = loadBitmap(homeForegroundFile, preferLowMemory = false)
+    fun loadHomeRawConfidenceMask(): Bitmap? = loadBitmap(homeRawMaskFile, preferLowMemory = false)
+    fun loadHomeAiBackupMask(): Bitmap? {
+        val target = if (homeAiBackupMaskFile.exists()) homeAiBackupMaskFile else homeRawMaskFile
+        return loadBitmap(target, preferLowMemory = false)
     }
 
-    fun loadUserForeground(): Bitmap? {
-        if (!foregroundFile.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeFile(foregroundFile.absolutePath, opts)
-    }
-
-    fun loadRawConfidenceMask(): Bitmap? {
-        if (!rawMaskFile.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeFile(rawMaskFile.absolutePath, opts)
-    }
-
-    /**
-     * Extracts a grayscale alpha mask (0..255 in RGB channels) directly from the current foreground cutout,
-     * used as the starting canvas for the interactive Mask Refine Brush editor!
-     */
+    // ---- Mask extraction & editing (shared by both Lock & Home) ----
     fun extractAlphaMaskFromForeground(foreground: Bitmap): Bitmap {
         val w = foreground.width
         val h = foreground.height
@@ -163,12 +184,11 @@ class WallpaperRepository(context: Context) {
         }
     }
 
-    /**
-     * Applies an edited grayscale mask (from the interactive brush editor) directly onto the
-     * background bitmap to produce a crisp foreground cutout and persists both to disk.
-     */
-    fun applyDirectAlphaMaskAndSave(editedMask: Bitmap): Bitmap? {
-        val bg = loadUserBackground(preferLowMemory = false) ?: return null
+    fun applyDirectAlphaMaskAndSave(editedMask: Bitmap, isHome: Boolean = false): Bitmap? {
+        val bg = if (isHome) loadHomeBackground(preferLowMemory = false)
+        else loadUserBackground(preferLowMemory = false)
+        if (bg == null) return null
+
         val w = bg.width
         val h = bg.height
         val mask = if (editedMask.width != w || editedMask.height != h) {
@@ -191,21 +211,30 @@ class WallpaperRepository(context: Context) {
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         result.setPixels(outPixels, 0, w, 0, 0, w, h)
 
-        saveRawConfidenceMask(mask, alsoSaveAiBackup = false)
-        saveUserForeground(result)
+        if (isHome) {
+            saveHomeRawConfidenceMask(mask, alsoSaveAiBackup = false)
+            saveHomeForeground(result)
+        } else {
+            saveRawConfidenceMask(mask, alsoSaveAiBackup = false)
+            saveUserForeground(result)
+        }
 
         bg.recycle()
         if (mask !== editedMask) mask.recycle()
         return result
     }
 
-    /**
-     * Rebuilds foreground cutout PNG from stored background + raw confidence mask
-     * whenever the user tunes maskThreshold or maskFeather sliders in real time.
-     */
-    fun rebuildForegroundFromRawMask(threshold: Float, feather: Float): Bitmap? {
-        val bg = loadUserBackground(preferLowMemory = false) ?: return null
-        val mask = loadRawConfidenceMask() ?: run {
+    fun rebuildForegroundFromRawMask(
+        threshold: Float,
+        feather: Float,
+        isHome: Boolean = false
+    ): Bitmap? {
+        val bg = if (isHome) loadHomeBackground(preferLowMemory = false)
+        else loadUserBackground(preferLowMemory = false)
+        if (bg == null) return null
+
+        val mask = if (isHome) loadHomeRawConfidenceMask() else loadRawConfidenceMask()
+        if (mask == null) {
             bg.recycle()
             return null
         }
@@ -230,14 +259,12 @@ class WallpaperRepository(context: Context) {
 
         val outPixels = IntArray(w * h)
         for (i in bgPixels.indices) {
-            // Raw mask stores confidence in red channel (0..255)
             val conf = ((maskPixels[i] ushr 16) and 0xFF) / 255f
             val alpha = when {
                 conf <= low -> 0
                 conf >= high -> 255
                 else -> {
                     val t = (conf - low) / range
-                    // Smoothstep for clean anti-aliased edges
                     val smooth = t * t * (3f - 2f * t)
                     (smooth * 255f).toInt().coerceIn(0, 255)
                 }
@@ -251,13 +278,10 @@ class WallpaperRepository(context: Context) {
         bg.recycle()
         scaledMask.recycle()
 
-        saveUserForeground(result)
+        if (isHome) saveHomeForeground(result) else saveUserForeground(result)
         return result
     }
 
-    /**
-     * Composes a manual transparent PNG cutout directly into the exact dimensions of the background.
-     */
     fun applyManualCutout(cutoutBitmap: Bitmap): Bitmap {
         val bg = loadUserBackground(preferLowMemory = false)
         val targetW = bg?.width ?: cutoutBitmap.width
@@ -284,6 +308,30 @@ class WallpaperRepository(context: Context) {
         clearRawMask()
         saveUserForeground(result)
         return result
+    }
+
+    private fun saveJpeg(bitmap: Bitmap, dest: File, tmpName: String) {
+        val tmp = File(wallpaperDir, tmpName)
+        FileOutputStream(tmp).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        tmp.renameTo(dest)
+    }
+
+    private fun savePng(bitmap: Bitmap, dest: File, tmpName: String) {
+        val tmp = File(wallpaperDir, tmpName)
+        FileOutputStream(tmp).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        tmp.renameTo(dest)
+    }
+
+    private fun loadBitmap(file: File, preferLowMemory: Boolean): Bitmap? {
+        if (!file.exists()) return null
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = if (preferLowMemory) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
     }
 
     companion object {

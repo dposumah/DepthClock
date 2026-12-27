@@ -161,8 +161,13 @@ object DepthRenderer {
         blurredBackdrop: Bitmap? = null,
         edgeColors: EdgeColors? = null,
         homeBackground: Bitmap? = null,
+        homeForeground: Bitmap? = null,
         homeBlurredBackdrop: Bitmap? = null,
         homeEdgeColors: EdgeColors? = null,
+        homeAdaptivePrimary: Int? = null,
+        homeAdaptiveSecondary: Int? = null,
+        customClockTypeface: android.graphics.Typeface? = null,
+        customDateTypeface: android.graphics.Typeface? = null,
         tiltX: Float = 0f, // Normalized -1f..1f
         tiltY: Float = 0f, // Normalized -1f..1f
         isHomeScreen: Boolean = false
@@ -192,12 +197,19 @@ object DepthRenderer {
             !homeBackground.isRecycled
 
         val activeBg = if (usingCustomHome) homeBackground else background
+        val activeFg = if (usingCustomHome) homeForeground else foreground
+        val activeDepthOn = if (usingCustomHome) config.homeDepthEnabled else config.depthEnabled
         val activeBlur = if (usingCustomHome) homeBlurredBackdrop else blurredBackdrop
         val activeEdges = if (usingCustomHome) homeEdgeColors else edgeColors
         val activeScale = if (usingCustomHome) config.homePhotoScale else config.photoScale
         val activeOffX = if (usingCustomHome) config.homePhotoOffsetX else config.photoOffsetX
         val activeOffY = if (usingCustomHome) config.homePhotoOffsetY else config.photoOffsetY
         val activeFillMode = if (usingCustomHome) config.homeZoomOutFillMode else config.zoomOutFillMode
+        val activeClockPosX = if (usingCustomHome) config.homeClockPosX else config.clockPosX
+        val activeClockPosY = if (usingCustomHome) config.homeClockPosY else config.clockPosY
+        val activeClockScale = if (usingCustomHome) config.homeClockSizeScale else config.clockSizeScale
+        val activeAdapPrimary = if (usingCustomHome) (homeAdaptivePrimary ?: adaptivePrimary) else adaptivePrimary
+        val activeAdapSecondary = if (usingCustomHome) (homeAdaptiveSecondary ?: adaptiveSecondary) else adaptiveSecondary
 
         // Extra zoom margin when parallax is enabled so full-screen photos never expose black edges
         val parallaxOverscan = if (config.parallaxEnabled && activeScale >= 0.99f) {
@@ -279,21 +291,22 @@ object DepthRenderer {
             overlayPaint.shader = null
         }
 
-        // LAYER 2: Clock & Date (hidden on Home Screen when lockScreenOnlyClock is true)
+        // LAYER 2: Clock (and Day/Date if dateBehindSubject == true)
         val shouldDrawClock = !(isHomeScreen && config.lockScreenOnlyClock)
-        if (shouldDrawClock) {
-            val primaryColor = if (config.useAdaptiveColor && adaptivePrimary != null) {
-                adaptivePrimary
-            } else {
-                config.clockColorArgb
-            }
-            val secondaryColor = if (config.useAdaptiveColor && adaptiveSecondary != null) {
-                adaptiveSecondary
-            } else {
-                config.clockSecondaryColorArgb
-            }
+        val primaryColor = if (config.useAdaptiveColor && activeAdapPrimary != null) {
+            activeAdapPrimary
+        } else {
+            config.clockColorArgb
+        }
+        val secondaryColor = if (config.useAdaptiveColor && activeAdapSecondary != null) {
+            activeAdapSecondary
+        } else {
+            config.clockSecondaryColorArgb
+        }
 
-            ClockRenderer.drawClock(
+        var dateAnchor: ClockRenderer.DateAnchor? = null
+        if (shouldDrawClock) {
+            dateAnchor = ClockRenderer.drawClockOnly(
                 canvas = canvas,
                 width = width,
                 height = height,
@@ -301,29 +314,63 @@ object DepthRenderer {
                 calendar = calendar,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
+                customClockTypeface = customClockTypeface,
+                posXFraction = activeClockPosX,
+                posYFraction = activeClockPosY,
+                sizeScale = activeClockScale,
                 parallaxDx = clockShiftX,
                 parallaxDy = clockShiftY
             )
+
+            if (config.dateBehindSubject) {
+                ClockRenderer.drawDateOnly(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    config = config,
+                    calendar = calendar,
+                    anchor = dateAnchor,
+                    clockPrimaryColor = primaryColor,
+                    customDateTypeface = customDateTypeface,
+                    parallaxDx = clockShiftX,
+                    parallaxDy = clockShiftY
+                )
+            }
         }
 
-        // LAYER 3: Foreground subject cutout (only for Lock Screen / matching photo, not custom Home Screen)
-        if (!usingCustomHome && config.depthEnabled && foreground != null && !foreground.isRecycled) {
-            // Skip foreground cutout if Home Screen is heavily blurred to avoid unblurred floating subject
+        // LAYER 3: Foreground subject cutout (works on BOTH Lock Screen & custom Home Screen!)
+        if (activeDepthOn && activeFg != null && !activeFg.isRecycled) {
             if (!(isHomeScreen && config.homeBlurAmount > 0.15f)) {
                 computePhotoRect(
-                    srcW = foreground.width,
-                    srcH = foreground.height,
+                    srcW = activeFg.width,
+                    srcH = activeFg.height,
                     dstW = width,
                     dstH = height,
-                    userScale = config.photoScale * parallaxOverscan,
-                    offsetX = config.photoOffsetX,
-                    offsetY = config.photoOffsetY,
+                    userScale = activeScale * parallaxOverscan,
+                    offsetX = activeOffX,
+                    offsetY = activeOffY,
                     shiftX = fgShiftX,
                     shiftY = fgShiftY,
                     outRect = dstRect
                 )
-                canvas.drawBitmap(foreground, null, dstRect, bitmapPaint)
+                canvas.drawBitmap(activeFg, null, dstRect, bitmapPaint)
             }
+        }
+
+        // Optional Day/Date drawn IN FRONT OF subject cutout for crisp legibility over hair/accessories
+        if (shouldDrawClock && !config.dateBehindSubject && dateAnchor != null) {
+            ClockRenderer.drawDateOnly(
+                canvas = canvas,
+                width = width,
+                height = height,
+                config = config,
+                calendar = calendar,
+                anchor = dateAnchor,
+                clockPrimaryColor = primaryColor,
+                customDateTypeface = customDateTypeface,
+                parallaxDx = clockShiftX,
+                parallaxDy = clockShiftY
+            )
         }
 
         // Optional extra AMOLED dim on Home Screen so app icons pop cleanly

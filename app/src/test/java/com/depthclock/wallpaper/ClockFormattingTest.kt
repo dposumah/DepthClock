@@ -66,5 +66,30 @@ class ClockFormattingTest {
             mode = DateFormatMode.HIDDEN
         )
         assertEquals("", hidden)
+
+        val fullMonthId = ClockRenderer.formatDate(
+            dayOfWeek = Calendar.SUNDAY,
+            dayOfMonth = 27,
+            monthZeroBased = Calendar.DECEMBER,
+            mode = DateFormatMode.FULL_MONTH_ID
+        )
+        assertEquals("Minggu, 27 Desember", fullMonthId)
+
+        val dayOnlyId = ClockRenderer.formatDate(
+            dayOfWeek = Calendar.SUNDAY,
+            dayOfMonth = 27,
+            monthZeroBased = Calendar.DECEMBER,
+            mode = DateFormatMode.DAY_ONLY_ID
+        )
+        assertEquals("Minggu", dayOnlyId)
+
+        val dateOnlyId = ClockRenderer.formatDate(
+            dayOfWeek = Calendar.SUNDAY,
+            dayOfMonth = 27,
+            monthZeroBased = Calendar.DECEMBER,
+            mode = DateFormatMode.DATE_ONLY_ID,
+            year = 2026
+        )
+        assertEquals("27 Des 2026", dateOnlyId)
     }
 }

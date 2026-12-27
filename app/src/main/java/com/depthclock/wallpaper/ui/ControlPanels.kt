@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
@@ -49,8 +50,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.depthclock.wallpaper.model.ClockFillStyle
+import com.depthclock.wallpaper.model.ClockFontFamily
 import com.depthclock.wallpaper.model.ClockPreset
+import com.depthclock.wallpaper.model.DateBackdropMode
 import com.depthclock.wallpaper.model.DateFormatMode
+import com.depthclock.wallpaper.model.DateTextAlign
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
 import com.depthclock.wallpaper.model.ZoomOutFillMode
@@ -290,6 +294,12 @@ fun PhotoAndDepthPanel(
 @Composable
 fun ClockStylePanel(
     config: WallpaperConfig,
+    editingDateSubTab: Boolean,
+    hasCustomClockFont: Boolean,
+    hasCustomDateFont: Boolean,
+    onSelectDateSubTab: (Boolean) -> Unit,
+    onImportClockFont: () -> Unit,
+    onImportDateFont: () -> Unit,
     onConfigChange: (WallpaperConfig) -> Unit
 ) {
     Column(
@@ -299,163 +309,407 @@ fun ClockStylePanel(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SectionLabel("Pilih Preset Gaya iOS & HyperOS")
+        // Sub-tab switcher inside Jam tab (keeps bottom/top tab bar uncluttered at 5 tabs!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ClockPreset.entries.forEach { preset ->
-                val selected = config.clockPreset == preset
-                Column(
+            listOf(false to "Jam & Font", true to "Hari & Tanggal").forEach { (isDate, title) ->
+                val selected = editingDateSubTab == isDate
+                Box(
                     modifier = Modifier
-                        .width(126.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
                         .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
+                            if (selected) MaterialTheme.colorScheme.primary
+                            else Color.Transparent
                         )
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .clickable {
-                            // Apply smart default posY for stacked HyperOS Magazine so depth overlaps nicely
-                            val smartPosY = if (preset == ClockPreset.HYPEROS_MAGAZINE && config.clockPosY < 0.24f) {
-                                0.25f
-                            } else {
-                                config.clockPosY
-                            }
-                            onConfigChange(config.copy(clockPreset = preset, clockPosY = smartPosY))
-                        }
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .clickable { onSelectDateSubTab(isDate) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (preset.badge == "iOS") Color(0x3360A5FA) else Color(0x33FB923C)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = preset.badge,
-                            color = if (preset.badge == "iOS") Color(0xFF93C5FD) else Color(0xFFFDBA74),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                     Text(
-                        text = preset.displayName,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = preset.description,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        maxLines = 2
+                        text = title,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
             }
         }
 
-        SettingSliderRow(
-            label = "Ukuran Jam",
-            value = config.clockSizeScale,
-            valueRange = 0.65f..1.55f,
-            valueLabel = "${(config.clockSizeScale * 100).roundToInt()}%",
-            onValueChange = { onConfigChange(config.copy(clockSizeScale = it)) }
-        )
-        SettingSliderRow(
-            label = "Ketebalan Font (ala iOS)",
-            value = config.clockWeight.toFloat(),
-            valueRange = 200f..900f,
-            valueLabel = "${config.clockWeight}",
-            onValueChange = {
-                val snapped = (it / 50f).roundToInt() * 50
-                onConfigChange(config.copy(clockWeight = snapped.coerceIn(200, 900)))
-            }
-        )
-        SettingSliderRow(
-            label = "Jarak Huruf",
-            value = config.clockLetterSpacing,
-            valueRange = -0.08f..0.14f,
-            valueLabel = String.format("%.2f", config.clockLetterSpacing),
-            onValueChange = { onConfigChange(config.copy(clockLetterSpacing = it)) }
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            SectionLabel("Posisi Jam (bisa juga geser di preview)")
-            OutlinedButton(
-                onClick = { onConfigChange(config.copy(clockPosX = 0.50f, clockPosY = 0.23f)) },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = ButtonDefaults.TextButtonContentPadding
+        if (!editingDateSubTab) {
+            SectionLabel("Pilih Preset Gaya iOS & HyperOS")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Tengah", fontSize = 11.sp)
+                ClockPreset.entries.forEach { preset ->
+                    val selected = config.clockPreset == preset
+                    Column(
+                        modifier = Modifier
+                            .width(126.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                val smartPosY = if (preset == ClockPreset.HYPEROS_MAGAZINE && config.clockPosY < 0.24f) {
+                                    0.25f
+                                } else {
+                                    config.clockPosY
+                                }
+                                onConfigChange(config.copy(clockPreset = preset, clockPosY = smartPosY))
+                            }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (preset.badge == "iOS") Color(0x3360A5FA) else Color(0x33FB923C)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = preset.badge,
+                                color = if (preset.badge == "iOS") Color(0xFF93C5FD) else Color(0xFFFDBA74),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = preset.displayName,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = preset.description,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            maxLines = 2
+                        )
+                    }
+                }
             }
-        }
-        SettingSliderRow(
-            label = "Posisi Vertikal",
-            value = config.clockPosY,
-            valueRange = 0.10f..0.65f,
-            valueLabel = "${(config.clockPosY * 100).roundToInt()}%",
-            onValueChange = { onConfigChange(config.copy(clockPosY = it)) }
-        )
-        SettingSliderRow(
-            label = "Posisi Horizontal",
-            value = config.clockPosX,
-            valueRange = 0.15f..0.85f,
-            valueLabel = "${(config.clockPosX * 100).roundToInt()}%",
-            onValueChange = { onConfigChange(config.copy(clockPosX = it)) }
-        )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        SectionLabel("Format Waktu & Tanggal")
-        SettingSwitchRow(
-            title = "Format 24 Jam",
-            subtitle = "Nonaktifkan untuk tampilan 12 jam (AM/PM)",
-            checked = config.use24HourFormat,
-            onCheckedChange = { onConfigChange(config.copy(use24HourFormat = it)) }
-        )
-        SettingSwitchRow(
-            title = "Angka Nol di Depan (09:05)",
-            subtitle = "Tampilkan dua digit penuh pada jam",
-            checked = config.leadingZero,
-            onCheckedChange = { onConfigChange(config.copy(leadingZero = it)) }
-        )
-        SettingSwitchRow(
-            title = "Tanggal di Atas Jam",
-            subtitle = "Nonaktifkan untuk menaruh tanggal di bawah jam",
-            checked = config.showDateAboveClock,
-            onCheckedChange = { onConfigChange(config.copy(showDateAboveClock = it)) }
-        )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SectionLabel("Font Jam")
+                OutlinedButton(
+                    onClick = onImportClockFont,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding
+                ) {
+                    Icon(Icons.Rounded.FontDownload, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (hasCustomClockFont) "Ganti .ttf" else "Impor .ttf", fontSize = 11.sp)
+                }
+            }
+            FontFamilyChipRow(
+                selectedFont = config.clockFontFamily,
+                hasCustomFont = hasCustomClockFont,
+                onSelect = { onConfigChange(config.copy(clockFontFamily = it)) }
+            )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DateFormatMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = config.dateFormatMode == mode,
-                    onClick = { onConfigChange(config.copy(dateFormatMode = mode)) },
-                    label = { Text(mode.displayName, fontSize = 12.sp) }
+            SettingSliderRow(
+                label = "Ukuran Jam",
+                value = config.clockSizeScale,
+                valueRange = 0.65f..1.55f,
+                valueLabel = "${(config.clockSizeScale * 100).roundToInt()}%",
+                onValueChange = { onConfigChange(config.copy(clockSizeScale = it)) }
+            )
+            SettingSliderRow(
+                label = "Ketebalan Font (ala iOS)",
+                value = config.clockWeight.toFloat(),
+                valueRange = 200f..900f,
+                valueLabel = "${config.clockWeight}",
+                onValueChange = {
+                    val snapped = (it / 50f).roundToInt() * 50
+                    onConfigChange(config.copy(clockWeight = snapped.coerceIn(200, 900)))
+                }
+            )
+            SettingSliderRow(
+                label = "Jarak Huruf",
+                value = config.clockLetterSpacing,
+                valueRange = -0.08f..0.14f,
+                valueLabel = String.format("%.2f", config.clockLetterSpacing),
+                onValueChange = { onConfigChange(config.copy(clockLetterSpacing = it)) }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SectionLabel("Posisi Jam (bisa seret di preview)")
+                OutlinedButton(
+                    onClick = { onConfigChange(config.copy(clockPosX = 0.50f, clockPosY = 0.23f)) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding
+                ) {
+                    Text("Tengah", fontSize = 11.sp)
+                }
+            }
+            SettingSliderRow(
+                label = "Posisi Vertikal Jam",
+                value = config.clockPosY,
+                valueRange = 0.08f..0.75f,
+                valueLabel = "${(config.clockPosY * 100).roundToInt()}%",
+                onValueChange = { onConfigChange(config.copy(clockPosY = it)) }
+            )
+            SettingSliderRow(
+                label = "Posisi Horizontal Jam",
+                value = config.clockPosX,
+                valueRange = 0.12f..0.88f,
+                valueLabel = "${(config.clockPosX * 100).roundToInt()}%",
+                onValueChange = { onConfigChange(config.copy(clockPosX = it)) }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            SectionLabel("Format Waktu")
+            SettingSwitchRow(
+                title = "Format 24 Jam",
+                subtitle = "Nonaktifkan untuk tampilan 12 jam (AM/PM)",
+                checked = config.use24HourFormat,
+                onCheckedChange = { onConfigChange(config.copy(use24HourFormat = it)) }
+            )
+            SettingSwitchRow(
+                title = "Angka Nol di Depan (09:05)",
+                subtitle = "Tampilkan dua digit penuh pada jam",
+                checked = config.leadingZero,
+                onCheckedChange = { onConfigChange(config.copy(leadingZero = it)) }
+            )
+        } else {
+            // INDEPENDENT DAY & DATE EDITOR
+            SectionLabel("Format Hari & Tanggal")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DateFormatMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = config.dateFormatMode == mode,
+                        onClick = { onConfigChange(config.copy(dateFormatMode = mode)) },
+                        label = { Text(mode.displayName, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            if (config.dateFormatMode != DateFormatMode.HIDDEN) {
+                SettingSwitchRow(
+                    title = "Posisi Mandiri (Bebas Geser)",
+                    subtitle = "Aktifkan untuk menggeser tanggal bebas ke mana saja (terpisah dari jam)",
+                    checked = config.dateFreePosition,
+                    onCheckedChange = { onConfigChange(config.copy(dateFreePosition = it)) }
+                )
+
+                if (config.dateFreePosition) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        SectionLabel("Posisi Tanggal (bisa seret di preview)")
+                        OutlinedButton(
+                            onClick = { onConfigChange(config.copy(datePosX = 0.50f, datePosY = 0.135f)) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = ButtonDefaults.TextButtonContentPadding
+                        ) {
+                            Text("Reset", fontSize = 11.sp)
+                        }
+                    }
+                    SettingSliderRow(
+                        label = "Posisi Vertikal Tanggal",
+                        value = config.datePosY,
+                        valueRange = 0.06f..0.86f,
+                        valueLabel = "${(config.datePosY * 100).roundToInt()}%",
+                        onValueChange = { onConfigChange(config.copy(datePosY = it)) }
+                    )
+                    SettingSliderRow(
+                        label = "Posisi Horizontal Tanggal",
+                        value = config.datePosX,
+                        valueRange = 0.08f..0.92f,
+                        valueLabel = "${(config.datePosX * 100).roundToInt()}%",
+                        onValueChange = { onConfigChange(config.copy(datePosX = it)) }
+                    )
+                } else {
+                    SettingSwitchRow(
+                        title = "Tanggal di Atas Jam",
+                        subtitle = "Nonaktifkan untuk menaruh tanggal di bawah jam",
+                        checked = config.showDateAboveClock,
+                        onCheckedChange = { onConfigChange(config.copy(showDateAboveClock = it)) }
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = "Tanggal di Belakang Objek (Depth)",
+                    subtitle = "Matikan agar hari/tanggal selalu tampil jelas di depan rambut atau bando",
+                    checked = config.dateBehindSubject,
+                    onCheckedChange = { onConfigChange(config.copy(dateBehindSubject = it)) }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SectionLabel("Font Hari & Tanggal")
+                    OutlinedButton(
+                        onClick = onImportDateFont,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding
+                    ) {
+                        Icon(Icons.Rounded.FontDownload, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (hasCustomDateFont) "Ganti .ttf" else "Impor .ttf", fontSize = 11.sp)
+                    }
+                }
+                FontFamilyChipRow(
+                    selectedFont = config.dateFontFamily,
+                    hasCustomFont = hasCustomDateFont,
+                    onSelect = { onConfigChange(config.copy(dateFontFamily = it)) }
+                )
+
+                SettingSliderRow(
+                    label = "Ukuran Tanggal",
+                    value = config.dateSizeScale,
+                    valueRange = 0.55f..2.20f,
+                    valueLabel = "${(config.dateSizeScale * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(dateSizeScale = it)) }
+                )
+                SettingSliderRow(
+                    label = "Ketebalan Font Tanggal",
+                    value = config.dateWeight.toFloat(),
+                    valueRange = 200f..900f,
+                    valueLabel = "${config.dateWeight}",
+                    onValueChange = {
+                        val snapped = (it / 50f).roundToInt() * 50
+                        onConfigChange(config.copy(dateWeight = snapped.coerceIn(200, 900)))
+                    }
+                )
+                SettingSliderRow(
+                    label = "Jarak Huruf Tanggal",
+                    value = config.dateLetterSpacing,
+                    valueRange = -0.05f..0.28f,
+                    valueLabel = String.format("%.2f", config.dateLetterSpacing),
+                    onValueChange = { onConfigChange(config.copy(dateLetterSpacing = it)) }
+                )
+
+                SettingSwitchRow(
+                    title = "Huruf Besar (KAPITAL)",
+                    subtitle = "Contoh: MINGGU, 27 DES",
+                    checked = config.dateUppercase,
+                    onCheckedChange = { onConfigChange(config.copy(dateUppercase = it)) }
+                )
+
+                SectionLabel("Perataan Teks")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DateTextAlign.entries.forEach { align ->
+                        FilterChip(
+                            selected = config.dateTextAlign == align,
+                            onClick = { onConfigChange(config.copy(dateTextAlign = align)) },
+                            label = { Text(align.displayName, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                SectionLabel("Latar Belakang Tanggal")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DateBackdropMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = config.dateBackdropMode == mode,
+                            onClick = { onConfigChange(config.copy(dateBackdropMode = mode)) },
+                            label = { Text(mode.displayName, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                SettingSwitchRow(
+                    title = "Warna Tanggal Mandiri",
+                    subtitle = "Aktifkan untuk memilih warna berbeda dari warna jam",
+                    checked = config.dateUseCustomColor,
+                    onCheckedChange = { onConfigChange(config.copy(dateUseCustomColor = it)) }
+                )
+                if (config.dateUseCustomColor) {
+                    ColorSwatchRow(
+                        selectedArgb = config.dateColorArgb,
+                        onSelect = { onConfigChange(config.copy(dateColorArgb = it)) }
+                    )
+                }
+
+                SettingSliderRow(
+                    label = "Opasitas Tanggal",
+                    value = config.dateOpacity,
+                    valueRange = 0.30f..1.0f,
+                    valueLabel = "${(config.dateOpacity * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(dateOpacity = it)) }
+                )
+                SettingSliderRow(
+                    label = "Bayangan Tanggal",
+                    value = config.dateShadowStrength,
+                    valueRange = 0.0f..1.0f,
+                    valueLabel = "${(config.dateShadowStrength * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(dateShadowStrength = it)) }
                 )
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun FontFamilyChipRow(
+    selectedFont: ClockFontFamily,
+    hasCustomFont: Boolean,
+    onSelect: (ClockFontFamily) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ClockFontFamily.entries.forEach { family ->
+            if (family == ClockFontFamily.CUSTOM_FILE && !hasCustomFont) return@forEach
+            FilterChip(
+                selected = selectedFont == family,
+                onClick = { onSelect(family) },
+                label = { Text(family.displayName, fontSize = 12.sp) }
+            )
+        }
     }
 }
 
@@ -533,8 +787,11 @@ fun ColorAndGlassPanel(
 fun HomeScreenPanel(
     config: WallpaperConfig,
     hasHomePhoto: Boolean,
+    hasHomeRawMask: Boolean,
     onPickHomePhoto: () -> Unit,
     onFitHomeWidth: () -> Unit,
+    onOpenHomeMaskBrush: () -> Unit,
+    onRebuildHomeMask: (threshold: Float, feather: Float) -> Unit,
     onConfigChange: (WallpaperConfig) -> Unit
 ) {
     Column(
@@ -545,8 +802,17 @@ fun HomeScreenPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SettingSwitchRow(
+            title = "Tampilkan Jam Depth di Home Screen",
+            subtitle = "Matikan jika ingin Home Screen bersih tanpa jam Depth",
+            checked = !config.lockScreenOnlyClock,
+            onCheckedChange = { showClock ->
+                onConfigChange(config.copy(lockScreenOnlyClock = !showClock))
+            }
+        )
+
+        SettingSwitchRow(
             title = "Gunakan Wallpaper Berbeda di Home Screen",
-            subtitle = "Saat HP dibuka, otomatis tampil foto khusus Home Screen yang berbeda dari Layar Kunci",
+            subtitle = "Saat HP dibuka, tampil foto & depth khusus Home Screen",
             checked = config.useCustomHomeWallpaper,
             onCheckedChange = { enabled ->
                 if (enabled && !hasHomePhoto) {
@@ -565,13 +831,81 @@ fun HomeScreenPanel(
             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                text = if (hasHomePhoto) "Ganti Foto Home Screen" else "Pilih Foto Home Screen dari Galeri",
-                fontSize = 13.sp,
+                text = if (hasHomePhoto) "Ganti Foto Home Screen (Auto Depth AI)" else "Pilih Foto Home Screen (Auto Depth AI)",
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
 
         if (config.useCustomHomeWallpaper && hasHomePhoto) {
+            SettingSwitchRow(
+                title = "Mode Depth Home Screen",
+                subtitle = "Menampilkan objek utama foto Home di depan jam",
+                checked = config.homeDepthEnabled,
+                onCheckedChange = { onConfigChange(config.copy(homeDepthEnabled = it)) }
+            )
+
+            if (config.homeDepthEnabled) {
+                FilledTonalButton(
+                    onClick = onOpenHomeMaskBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.Brush, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kuas Perbaiki Area Depth (Home)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                if (hasHomeRawMask) {
+                    SettingSliderRow(
+                        label = "Sensitivitas Objek AI Home",
+                        value = config.homeMaskThreshold,
+                        valueRange = 0.05f..0.85f,
+                        valueLabel = "${(config.homeMaskThreshold * 100).roundToInt()}%",
+                        onValueChange = { onConfigChange(config.copy(homeMaskThreshold = it)) },
+                        onValueChangeFinished = {
+                            onRebuildHomeMask(config.homeMaskThreshold, config.homeMaskFeather)
+                        }
+                    )
+                    SettingSliderRow(
+                        label = "Kelembutan Tepi AI Home",
+                        value = config.homeMaskFeather,
+                        valueRange = 0.0f..0.90f,
+                        valueLabel = "${(config.homeMaskFeather * 100).roundToInt()}%",
+                        onValueChange = { onConfigChange(config.copy(homeMaskFeather = it)) },
+                        onValueChangeFinished = {
+                            onRebuildHomeMask(config.homeMaskThreshold, config.homeMaskFeather)
+                        }
+                    )
+                }
+            }
+
+            if (!config.lockScreenOnlyClock) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                SectionLabel("Ukuran & Posisi Jam Khusus Home Screen")
+                SettingSliderRow(
+                    label = "Ukuran Jam Home",
+                    value = config.homeClockSizeScale,
+                    valueRange = 0.55f..1.55f,
+                    valueLabel = "${(config.homeClockSizeScale * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(homeClockSizeScale = it)) }
+                )
+                SettingSliderRow(
+                    label = "Posisi Vertikal Jam Home",
+                    value = config.homeClockPosY,
+                    valueRange = 0.08f..0.75f,
+                    valueLabel = "${(config.homeClockPosY * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(homeClockPosY = it)) }
+                )
+                SettingSliderRow(
+                    label = "Posisi Horizontal Jam Home",
+                    value = config.homeClockPosX,
+                    valueRange = 0.12f..0.88f,
+                    valueLabel = "${(config.homeClockPosX * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(homeClockPosX = it)) }
+                )
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -652,14 +986,7 @@ fun HomeScreenPanel(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        SectionLabel("Tampilan Ikon & Efisiensi Home Screen")
-
-        SettingSwitchRow(
-            title = "Sembunyikan Jam Depth di Home Screen",
-            subtitle = "Jam hanya tampil saat Layar Kunci agar Home Screen bersih",
-            checked = config.lockScreenOnlyClock,
-            onCheckedChange = { onConfigChange(config.copy(lockScreenOnlyClock = it)) }
-        )
+        SectionLabel("Kejelasan Ikon Home Screen")
 
         SettingSliderRow(
             label = "Blur Halus Home Screen (Agar Ikon Jelas)",

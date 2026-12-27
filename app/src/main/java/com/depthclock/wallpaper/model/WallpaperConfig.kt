@@ -15,6 +15,21 @@ enum class ClockPreset(
     HYPEROS_MINIMAL("HyperOS Side", "HyperOS", "Tata letak editorial dengan aksen")
 }
 
+enum class ClockFontFamily(
+    val displayName: String,
+    val androidFamily: String?
+) {
+    AUTO("Bawaan", null),
+    SANS_CLEAN("Sans", "sans-serif"),
+    SANS_CONDENSED("Ramping", "sans-serif-condensed"),
+    SANS_LIGHT("Tipis", "sans-serif-light"),
+    SANS_MEDIUM("Medium", "sans-serif-medium"),
+    SERIF_EDITORIAL("Serif", "serif"),
+    MONOSPACE("Mono", "monospace"),
+    CURSIVE("Skrip", "cursive"),
+    CUSTOM_FILE("File Font", null)
+}
+
 enum class ClockFillStyle(val displayName: String) {
     SOLID("Solid"),
     FROSTED_GLASS("Kaca"),
@@ -24,9 +39,24 @@ enum class ClockFillStyle(val displayName: String) {
 
 enum class DateFormatMode(val displayName: String) {
     FULL_ID("Minggu, 27 Des"),
+    FULL_MONTH_ID("Minggu, 27 Desember"),
+    DAY_ONLY_ID("Minggu"),
+    DATE_ONLY_ID("27 Des 2026"),
     SHORT_ID("Min 27/12"),
     FULL_EN("Sun, Dec 27"),
     HIDDEN("Sembunyikan")
+}
+
+enum class DateTextAlign(val displayName: String) {
+    LEFT("Kiri"),
+    CENTER("Tengah"),
+    RIGHT("Kanan")
+}
+
+enum class DateBackdropMode(val displayName: String) {
+    AUTO("Otomatis"),
+    NONE("Polos"),
+    GLASS_PILL("Kapsul Kaca")
 }
 
 enum class WallpaperSource(val displayName: String) {
@@ -56,6 +86,7 @@ data class WallpaperConfig(
 
     // Clock styling (iOS & HyperOS inspired)
     val clockPreset: ClockPreset = ClockPreset.IOS_CLASSIC,
+    val clockFontFamily: ClockFontFamily = ClockFontFamily.AUTO,
     val clockFillStyle: ClockFillStyle = ClockFillStyle.FROSTED_GLASS,
     val clockSizeScale: Float = 1.0f,
     val clockWeight: Int = 700,
@@ -69,8 +100,25 @@ data class WallpaperConfig(
     val clockShadowStrength: Float = 0.35f,
     val use24HourFormat: Boolean = true,
     val leadingZero: Boolean = true,
+
+    // Independent Day & Date styling (v1.4.0)
     val dateFormatMode: DateFormatMode = DateFormatMode.FULL_ID,
     val showDateAboveClock: Boolean = true,
+    val dateFreePosition: Boolean = false,
+    val datePosX: Float = 0.50f,
+    val datePosY: Float = 0.135f,
+    val dateFontFamily: ClockFontFamily = ClockFontFamily.AUTO,
+    val dateSizeScale: Float = 1.0f,
+    val dateWeight: Int = 600,
+    val dateLetterSpacing: Float = 0.04f,
+    val dateUppercase: Boolean = false,
+    val dateTextAlign: DateTextAlign = DateTextAlign.CENTER,
+    val dateBackdropMode: DateBackdropMode = DateBackdropMode.AUTO,
+    val dateUseCustomColor: Boolean = false,
+    val dateColorArgb: Int = 0xFFF8FAFC.toInt(),
+    val dateOpacity: Float = 0.92f,
+    val dateShadowStrength: Float = 0.35f,
+    val dateBehindSubject: Boolean = true,
 
     // 3D Parallax & Battery optimization (Galaxy S23)
     val parallaxEnabled: Boolean = false,
@@ -79,8 +127,14 @@ data class WallpaperConfig(
     val lockScreenOnlyClock: Boolean = true,
     val homeScreenDimExtra: Float = 0.08f,
 
-    // Dedicated Home Screen Wallpaper settings (v1.2.0)
+    // Dedicated Home Screen Wallpaper & Depth Clock settings (v1.2.0 / v1.4.0)
     val useCustomHomeWallpaper: Boolean = false,
+    val homeDepthEnabled: Boolean = true,
+    val homeMaskThreshold: Float = 0.55f,
+    val homeMaskFeather: Float = 0.25f,
+    val homeClockPosX: Float = 0.50f,
+    val homeClockPosY: Float = 0.22f,
+    val homeClockSizeScale: Float = 0.92f,
     val homePhotoScale: Float = 1.0f,
     val homePhotoOffsetX: Float = 0.0f,
     val homePhotoOffsetY: Float = 0.0f,
@@ -88,7 +142,8 @@ data class WallpaperConfig(
     val homeBlurAmount: Float = 0.0f,
     val homeImageRevision: Long = 0L,
 
-    // Incremented when custom lock photo or mask changes on disk
+    // Revisions to bust cached assets/fonts cleanly
+    val fontRevision: Long = 0L,
     val imageRevision: Long = 0L
 ) {
     fun toJsonString(): String {
@@ -104,6 +159,7 @@ data class WallpaperConfig(
             put("backgroundDim", backgroundDim.toDouble())
             put("vignetteStrength", vignetteStrength.toDouble())
             put("clockPreset", clockPreset.name)
+            put("clockFontFamily", clockFontFamily.name)
             put("clockFillStyle", clockFillStyle.name)
             put("clockSizeScale", clockSizeScale.toDouble())
             put("clockWeight", clockWeight)
@@ -117,20 +173,46 @@ data class WallpaperConfig(
             put("clockShadowStrength", clockShadowStrength.toDouble())
             put("use24HourFormat", use24HourFormat)
             put("leadingZero", leadingZero)
+
             put("dateFormatMode", dateFormatMode.name)
             put("showDateAboveClock", showDateAboveClock)
+            put("dateFreePosition", dateFreePosition)
+            put("datePosX", datePosX.toDouble())
+            put("datePosY", datePosY.toDouble())
+            put("dateFontFamily", dateFontFamily.name)
+            put("dateSizeScale", dateSizeScale.toDouble())
+            put("dateWeight", dateWeight)
+            put("dateLetterSpacing", dateLetterSpacing.toDouble())
+            put("dateUppercase", dateUppercase)
+            put("dateTextAlign", dateTextAlign.name)
+            put("dateBackdropMode", dateBackdropMode.name)
+            put("dateUseCustomColor", dateUseCustomColor)
+            put("dateColorArgb", dateColorArgb)
+            put("dateOpacity", dateOpacity.toDouble())
+            put("dateShadowStrength", dateShadowStrength.toDouble())
+            put("dateBehindSubject", dateBehindSubject)
+
             put("parallaxEnabled", parallaxEnabled)
             put("parallaxIntensity", parallaxIntensity.toDouble())
             put("ultraBatterySaver", ultraBatterySaver)
             put("lockScreenOnlyClock", lockScreenOnlyClock)
             put("homeScreenDimExtra", homeScreenDimExtra.toDouble())
+
             put("useCustomHomeWallpaper", useCustomHomeWallpaper)
+            put("homeDepthEnabled", homeDepthEnabled)
+            put("homeMaskThreshold", homeMaskThreshold.toDouble())
+            put("homeMaskFeather", homeMaskFeather.toDouble())
+            put("homeClockPosX", homeClockPosX.toDouble())
+            put("homeClockPosY", homeClockPosY.toDouble())
+            put("homeClockSizeScale", homeClockSizeScale.toDouble())
             put("homePhotoScale", homePhotoScale.toDouble())
             put("homePhotoOffsetX", homePhotoOffsetX.toDouble())
             put("homePhotoOffsetY", homePhotoOffsetY.toDouble())
             put("homeZoomOutFillMode", homeZoomOutFillMode.name)
             put("homeBlurAmount", homeBlurAmount.toDouble())
             put("homeImageRevision", homeImageRevision)
+
+            put("fontRevision", fontRevision)
             put("imageRevision", imageRevision)
         }.toString()
     }
@@ -152,11 +234,12 @@ data class WallpaperConfig(
                     backgroundDim = obj.optDouble("backgroundDim", 0.10).toFloat().coerceIn(0.0f, 0.65f),
                     vignetteStrength = obj.optDouble("vignetteStrength", 0.25).toFloat().coerceIn(0.0f, 0.85f),
                     clockPreset = enumOrDefault(obj.optString("clockPreset"), ClockPreset.IOS_CLASSIC),
+                    clockFontFamily = enumOrDefault(obj.optString("clockFontFamily"), ClockFontFamily.AUTO),
                     clockFillStyle = enumOrDefault(obj.optString("clockFillStyle"), ClockFillStyle.FROSTED_GLASS),
                     clockSizeScale = obj.optDouble("clockSizeScale", 1.0).toFloat().coerceIn(0.60f, 1.60f),
                     clockWeight = obj.optInt("clockWeight", 700).coerceIn(200, 900),
                     clockPosX = obj.optDouble("clockPosX", 0.50).toFloat().coerceIn(0.12f, 0.88f),
-                    clockPosY = obj.optDouble("clockPosY", 0.23).toFloat().coerceIn(0.08f, 0.70f),
+                    clockPosY = obj.optDouble("clockPosY", 0.23).toFloat().coerceIn(0.08f, 0.78f),
                     clockLetterSpacing = obj.optDouble("clockLetterSpacing", -0.02).toFloat().coerceIn(-0.10f, 0.20f),
                     clockColorArgb = obj.optInt("clockColorArgb", 0xFFF8FAFC.toInt()),
                     clockSecondaryColorArgb = obj.optInt("clockSecondaryColorArgb", 0xFF7DD3FC.toInt()),
@@ -165,20 +248,46 @@ data class WallpaperConfig(
                     clockShadowStrength = obj.optDouble("clockShadowStrength", 0.35).toFloat().coerceIn(0.0f, 1.0f),
                     use24HourFormat = obj.optBoolean("use24HourFormat", true),
                     leadingZero = obj.optBoolean("leadingZero", true),
+
                     dateFormatMode = enumOrDefault(obj.optString("dateFormatMode"), DateFormatMode.FULL_ID),
                     showDateAboveClock = obj.optBoolean("showDateAboveClock", true),
+                    dateFreePosition = obj.optBoolean("dateFreePosition", false),
+                    datePosX = obj.optDouble("datePosX", 0.50).toFloat().coerceIn(0.08f, 0.92f),
+                    datePosY = obj.optDouble("datePosY", 0.135).toFloat().coerceIn(0.06f, 0.86f),
+                    dateFontFamily = enumOrDefault(obj.optString("dateFontFamily"), ClockFontFamily.AUTO),
+                    dateSizeScale = obj.optDouble("dateSizeScale", 1.0).toFloat().coerceIn(0.55f, 2.20f),
+                    dateWeight = obj.optInt("dateWeight", 600).coerceIn(200, 900),
+                    dateLetterSpacing = obj.optDouble("dateLetterSpacing", 0.04).toFloat().coerceIn(-0.06f, 0.30f),
+                    dateUppercase = obj.optBoolean("dateUppercase", false),
+                    dateTextAlign = enumOrDefault(obj.optString("dateTextAlign"), DateTextAlign.CENTER),
+                    dateBackdropMode = enumOrDefault(obj.optString("dateBackdropMode"), DateBackdropMode.AUTO),
+                    dateUseCustomColor = obj.optBoolean("dateUseCustomColor", false),
+                    dateColorArgb = obj.optInt("dateColorArgb", 0xFFF8FAFC.toInt()),
+                    dateOpacity = obj.optDouble("dateOpacity", 0.92).toFloat().coerceIn(0.25f, 1.0f),
+                    dateShadowStrength = obj.optDouble("dateShadowStrength", 0.35).toFloat().coerceIn(0.0f, 1.0f),
+                    dateBehindSubject = obj.optBoolean("dateBehindSubject", true),
+
                     parallaxEnabled = obj.optBoolean("parallaxEnabled", false),
                     parallaxIntensity = obj.optDouble("parallaxIntensity", 0.45).toFloat().coerceIn(0.10f, 1.0f),
                     ultraBatterySaver = obj.optBoolean("ultraBatterySaver", true),
                     lockScreenOnlyClock = obj.optBoolean("lockScreenOnlyClock", true),
                     homeScreenDimExtra = obj.optDouble("homeScreenDimExtra", 0.08).toFloat().coerceIn(0.0f, 0.60f),
+
                     useCustomHomeWallpaper = obj.optBoolean("useCustomHomeWallpaper", false),
+                    homeDepthEnabled = obj.optBoolean("homeDepthEnabled", true),
+                    homeMaskThreshold = obj.optDouble("homeMaskThreshold", 0.55).toFloat().coerceIn(0.05f, 0.90f),
+                    homeMaskFeather = obj.optDouble("homeMaskFeather", 0.25).toFloat().coerceIn(0.0f, 1.0f),
+                    homeClockPosX = obj.optDouble("homeClockPosX", 0.50).toFloat().coerceIn(0.12f, 0.88f),
+                    homeClockPosY = obj.optDouble("homeClockPosY", 0.22).toFloat().coerceIn(0.08f, 0.78f),
+                    homeClockSizeScale = obj.optDouble("homeClockSizeScale", 0.92).toFloat().coerceIn(0.55f, 1.60f),
                     homePhotoScale = obj.optDouble("homePhotoScale", 1.0).toFloat().coerceIn(0.40f, 1.80f),
                     homePhotoOffsetX = obj.optDouble("homePhotoOffsetX", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
                     homePhotoOffsetY = obj.optDouble("homePhotoOffsetY", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
                     homeZoomOutFillMode = enumOrDefault(obj.optString("homeZoomOutFillMode"), ZoomOutFillMode.BLUR_EXTEND),
                     homeBlurAmount = obj.optDouble("homeBlurAmount", 0.0).toFloat().coerceIn(0.0f, 1.0f),
                     homeImageRevision = obj.optLong("homeImageRevision", 0L),
+
+                    fontRevision = obj.optLong("fontRevision", 0L),
                     imageRevision = obj.optLong("imageRevision", 0L)
                 )
             } catch (_: Exception) {

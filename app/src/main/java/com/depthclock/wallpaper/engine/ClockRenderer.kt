@@ -9,15 +9,18 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.depthclock.wallpaper.model.ClockFillStyle
+import com.depthclock.wallpaper.model.ClockFontFamily
 import com.depthclock.wallpaper.model.ClockPreset
+import com.depthclock.wallpaper.model.DateBackdropMode
 import com.depthclock.wallpaper.model.DateFormatMode
+import com.depthclock.wallpaper.model.DateTextAlign
 import com.depthclock.wallpaper.model.WallpaperConfig
 import java.util.Calendar
 import kotlin.math.roundToInt
 
 /**
- * Renders authentic iOS & HyperOS inspired Lock Screen clocks onto a Canvas.
- * Uses hardware-friendly Paint configurations with zero allocations in hot loops where possible.
+ * Renders iOS & HyperOS inspired Lock/Home Screen clocks and completely independent
+ * Day & Date overlays onto a Canvas. Supports system font families and imported .ttf/.otf fonts.
  */
 object ClockRenderer {
 
@@ -49,6 +52,14 @@ object ClockRenderer {
         val amPm: String
     )
 
+    data class DateAnchor(
+        val x: Float,
+        val y: Float,
+        val sizePx: Float,
+        val defaultAlign: Paint.Align,
+        val defaultPill: Boolean
+    )
+
     fun formatTimeParts(
         hour24: Int,
         minute: Int,
@@ -75,12 +86,16 @@ object ClockRenderer {
         dayOfWeek: Int, // Calendar.SUNDAY (1) .. Calendar.SATURDAY (7)
         dayOfMonth: Int,
         monthZeroBased: Int, // 0..11
-        mode: DateFormatMode
+        mode: DateFormatMode,
+        year: Int = 2026
     ): String {
         val dowIdx = (dayOfWeek - 1).coerceIn(0, 6)
         val monIdx = monthZeroBased.coerceIn(0, 11)
         return when (mode) {
             DateFormatMode.FULL_ID -> "${DAYS_ID[dowIdx]}, $dayOfMonth ${MONTHS_SHORT_ID[monIdx]}"
+            DateFormatMode.FULL_MONTH_ID -> "${DAYS_ID[dowIdx]}, $dayOfMonth ${MONTHS_FULL_ID[monIdx]}"
+            DateFormatMode.DAY_ONLY_ID -> DAYS_ID[dowIdx]
+            DateFormatMode.DATE_ONLY_ID -> "$dayOfMonth ${MONTHS_SHORT_ID[monIdx]} $year"
             DateFormatMode.SHORT_ID -> "${DAYS_SHORT_ID[dowIdx]} $dayOfMonth/${monIdx + 1}"
             DateFormatMode.FULL_EN -> "${DAYS_SHORT_EN[dowIdx]}, ${MONTHS_SHORT_EN[monIdx]} $dayOfMonth"
             DateFormatMode.HIDDEN -> ""
@@ -91,20 +106,28 @@ object ClockRenderer {
         dayOfWeek: Int,
         dayOfMonth: Int,
         monthZeroBased: Int,
-        mode: DateFormatMode
+        mode: DateFormatMode,
+        year: Int = 2026
     ): String {
         if (mode == DateFormatMode.HIDDEN) return ""
         val dowIdx = (dayOfWeek - 1).coerceIn(0, 6)
         val monIdx = monthZeroBased.coerceIn(0, 11)
         return when (mode) {
-            DateFormatMode.FULL_ID -> "${DAYS_ID[dowIdx].uppercase()} · $dayOfMonth ${MONTHS_FULL_ID[monIdx].uppercase()}"
+            DateFormatMode.FULL_ID, DateFormatMode.FULL_MONTH_ID ->
+                "${DAYS_ID[dowIdx].uppercase()} · $dayOfMonth ${MONTHS_FULL_ID[monIdx].uppercase()}"
+            DateFormatMode.DAY_ONLY_ID -> DAYS_ID[dowIdx].uppercase()
+            DateFormatMode.DATE_ONLY_ID -> "$dayOfMonth ${MONTHS_FULL_ID[monIdx].uppercase()} $year"
             DateFormatMode.SHORT_ID -> "${DAYS_SHORT_ID[dowIdx].uppercase()} · $dayOfMonth/${monIdx + 1}"
             DateFormatMode.FULL_EN -> "${DAYS_SHORT_EN[dowIdx].uppercase()} · ${MONTHS_SHORT_EN[monIdx].uppercase()} $dayOfMonth"
             DateFormatMode.HIDDEN -> ""
         }
     }
 
-    fun drawClock(
+    /**
+     * Draws the clock digits and returns the computed anchor where Day/Date would sit
+     * if anchored to the clock (when dateFreePosition == false).
+     */
+    fun drawClockOnly(
         canvas: Canvas,
         width: Int,
         height: Int,
@@ -112,51 +135,177 @@ object ClockRenderer {
         calendar: Calendar,
         primaryColor: Int,
         secondaryColor: Int,
+        customClockTypeface: Typeface? = null,
+        posXFraction: Float = config.clockPosX,
+        posYFraction: Float = config.clockPosY,
+        sizeScale: Float = config.clockSizeScale,
         parallaxDx: Float = 0f,
         parallaxDy: Float = 0f
-    ) {
+    ): DateAnchor {
         val hour24 = calendar.get(Calendar.HOUR_OF_DAY)
         val minute = calendar.get(Calendar.MINUTE)
-        val dow = calendar.get(Calendar.DAY_OF_WEEK)
-        val dom = calendar.get(Calendar.DAY_OF_MONTH)
-        val mon = calendar.get(Calendar.MONTH)
-
         val timeParts = formatTimeParts(hour24, minute, config.use24HourFormat, config.leadingZero)
-        val dateStr = if (config.clockPreset == ClockPreset.IOS_EDITORIAL) {
-            formatEditorialDate(dow, dom, mon, config.dateFormatMode)
-        } else {
-            formatDate(dow, dom, mon, config.dateFormatMode)
-        }
 
-        val cx = width * config.clockPosX + parallaxDx
-        val cy = height * config.clockPosY + parallaxDy
+        val cx = width * posXFraction + parallaxDx
+        val cy = height * posYFraction + parallaxDy
 
         canvas.save()
-        when (config.clockPreset) {
+        val anchor = when (config.clockPreset) {
             ClockPreset.IOS_CLASSIC -> drawIosClassic(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.IOS_EDITORIAL -> drawIosEditorial(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.IOS_GLASS -> drawIosGlass(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.HYPEROS_MAGAZINE -> drawHyperOsMagazine(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.HYPEROS_CLASSIC -> drawHyperOsWide(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
             ClockPreset.HYPEROS_MINIMAL -> drawHyperOsMinimal(
-                canvas, width, cx, cy, timeParts, dateStr, config, primaryColor, secondaryColor
+                canvas, width, cx, cy, sizeScale, timeParts, config, primaryColor, secondaryColor, customClockTypeface
             )
         }
         canvas.restore()
+        return anchor
     }
 
-    private fun buildTypeface(family: String?, weight: Int): Typeface {
-        val base = if (family == null) Typeface.SANS_SERIF else Typeface.create(family, Typeface.NORMAL)
+    /**
+     * Draws Day & Date independently with its own font, weight, spacing, color, alignment,
+     * backdrop pill, opacity, shadow, and optional free position.
+     */
+    fun drawDateOnly(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        config: WallpaperConfig,
+        calendar: Calendar,
+        anchor: DateAnchor,
+        clockPrimaryColor: Int,
+        customDateTypeface: Typeface? = null,
+        parallaxDx: Float = 0f,
+        parallaxDy: Float = 0f
+    ) {
+        if (config.dateFormatMode == DateFormatMode.HIDDEN) return
+
+        val dow = calendar.get(Calendar.DAY_OF_WEEK)
+        val dom = calendar.get(Calendar.DAY_OF_MONTH)
+        val mon = calendar.get(Calendar.MONTH)
+        val year = calendar.get(Calendar.YEAR)
+
+        val rawDate = if (config.clockPreset == ClockPreset.IOS_EDITORIAL && !config.dateFreePosition) {
+            formatEditorialDate(dow, dom, mon, config.dateFormatMode, year)
+        } else {
+            formatDate(dow, dom, mon, config.dateFormatMode, year)
+        }
+        if (rawDate.isEmpty()) return
+
+        val amPmSuffix = if (!config.use24HourFormat && config.clockPreset == ClockPreset.HYPEROS_CLASSIC) {
+            val hour24 = calendar.get(Calendar.HOUR_OF_DAY)
+            val ap = if (hour24 < 12) "AM" else "PM"
+            "  ·  $ap"
+        } else {
+            ""
+        }
+
+        val finalDate = (rawDate + amPmSuffix).let {
+            if (config.dateUppercase) it.uppercase() else it
+        }
+
+        val useFree = config.dateFreePosition
+        val drawX = if (useFree) width * config.datePosX + parallaxDx else anchor.x
+        val drawY = if (useFree) height * config.datePosY + parallaxDy else anchor.y
+        val baseSize = if (useFree) width * 0.052f else anchor.sizePx
+        val sizePx = (baseSize * config.dateSizeScale).coerceIn(10f, width * 0.14f)
+
+        val align = when {
+            !useFree && config.dateTextAlign == DateTextAlign.CENTER && anchor.defaultAlign == Paint.Align.LEFT -> Paint.Align.LEFT
+            else -> when (config.dateTextAlign) {
+                DateTextAlign.LEFT -> Paint.Align.LEFT
+                DateTextAlign.CENTER -> Paint.Align.CENTER
+                DateTextAlign.RIGHT -> Paint.Align.RIGHT
+            }
+        }
+
+        val usePill = when (config.dateBackdropMode) {
+            DateBackdropMode.AUTO -> anchor.defaultPill
+            DateBackdropMode.NONE -> false
+            DateBackdropMode.GLASS_PILL -> true
+        }
+
+        val resolvedColor = if (config.dateUseCustomColor) config.dateColorArgb else clockPrimaryColor
+        val dateTf = resolveTypeface(
+            choice = config.dateFontFamily,
+            presetDefaultFamily = "sans-serif",
+            weight = config.dateWeight,
+            customFileTypeface = customDateTypeface
+        )
+
+        val datePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            textSize = sizePx
+            typeface = dateTf
+            letterSpacing = config.dateLetterSpacing
+            textAlign = align
+            color = applyAlpha(resolvedColor, (config.dateOpacity * 255f).roundToInt().coerceIn(40, 255))
+            if (config.dateShadowStrength > 0.01f) {
+                val sa = (config.dateShadowStrength * 160f).roundToInt().coerceIn(0, 220)
+                setShadowLayer(sizePx * 0.22f * config.dateShadowStrength, 0f, sizePx * 0.07f, Color.argb(sa, 0, 0, 0))
+            }
+        }
+
+        if (usePill) {
+            val textW = datePaint.measureText(finalDate)
+            val fm = datePaint.fontMetrics
+            val padX = sizePx * 0.72f
+            val padY = sizePx * 0.34f
+            val pillLeft = when (align) {
+                Paint.Align.LEFT -> drawX - padX
+                Paint.Align.RIGHT -> drawX - textW - padX
+                else -> drawX - textW / 2f - padX
+            }
+            val pillRight = pillLeft + textW + padX * 2f
+            val rect = RectF(
+                pillLeft,
+                drawY + fm.ascent - padY,
+                pillRight,
+                drawY + fm.descent + padY
+            )
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((config.dateOpacity * 90f).roundToInt().coerceIn(30, 140), 15, 23, 42)
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = applyAlpha(resolvedColor, (config.dateOpacity * 95f).roundToInt().coerceIn(30, 140))
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f
+            }
+            val corner = rect.height() / 2f
+            canvas.drawRoundRect(rect, corner, corner, pillPaint)
+            canvas.drawRoundRect(rect, corner, corner, borderPaint)
+        }
+
+        canvas.drawText(finalDate, drawX, drawY, datePaint)
+    }
+
+    private fun resolveTypeface(
+        choice: ClockFontFamily,
+        presetDefaultFamily: String,
+        weight: Int,
+        customFileTypeface: Typeface?
+    ): Typeface {
+        if (choice == ClockFontFamily.CUSTOM_FILE && customFileTypeface != null) {
+            return Typeface.create(customFileTypeface, weight.coerceIn(100, 900), false)
+        }
+        val family = if (choice == ClockFontFamily.AUTO || choice == ClockFontFamily.CUSTOM_FILE) {
+            presetDefaultFamily
+        } else {
+            choice.androidFamily ?: presetDefaultFamily
+        }
+        val base = Typeface.create(family, Typeface.NORMAL)
         return Typeface.create(base, weight.coerceIn(100, 900), false)
     }
 
@@ -255,9 +404,6 @@ object ClockRenderer {
         canvas.drawText(text, x, baselineY, strokePaint)
     }
 
-    /**
-     * Draws HH:mm with optical iOS colon elevation (colon centered between digit cap-height).
-     */
     private fun drawOpticalTimeLine(
         canvas: Canvas,
         cx: Float,
@@ -304,75 +450,21 @@ object ClockRenderer {
         paint.textAlign = prevAlign
     }
 
-    private fun drawDateLine(
-        canvas: Canvas,
-        cx: Float,
-        y: Float,
-        dateStr: String,
-        sizePx: Float,
-        typeface: Typeface,
-        letterSpacing: Float,
-        primaryColor: Int,
-        config: WallpaperConfig,
-        align: Paint.Align = Paint.Align.CENTER,
-        pillBackdrop: Boolean = false
-    ) {
-        if (dateStr.isEmpty()) return
-        val datePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            textSize = sizePx
-            this.typeface = typeface
-            this.letterSpacing = letterSpacing
-            textAlign = align
-            color = applyAlpha(primaryColor, (config.clockOpacity * 235f).roundToInt().coerceIn(60, 255))
-            if (config.clockShadowStrength > 0.01f) {
-                val sa = (config.clockShadowStrength * 130f).roundToInt()
-                setShadowLayer(sizePx * 0.18f, 0f, sizePx * 0.06f, Color.argb(sa, 0, 0, 0))
-            }
-        }
-
-        if (pillBackdrop) {
-            val textW = datePaint.measureText(dateStr)
-            val fm = datePaint.fontMetrics
-            val padX = sizePx * 0.72f
-            val padY = sizePx * 0.32f
-            val rect = RectF(
-                cx - textW / 2f - padX,
-                y + fm.ascent - padY,
-                cx + textW / 2f + padX,
-                y + fm.descent + padY
-            )
-            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(65, 15, 23, 42)
-                style = Paint.Style.FILL
-            }
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = applyAlpha(primaryColor, 70)
-                style = Paint.Style.STROKE
-                strokeWidth = 1.6f
-            }
-            val corner = rect.height() / 2f
-            canvas.drawRoundRect(rect, corner, corner, pillPaint)
-            canvas.drawRoundRect(rect, corner, corner, borderPaint)
-        }
-
-        canvas.drawText(dateStr, cx, y, datePaint)
-    }
-
     private fun drawIosClassic(
         canvas: Canvas,
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        val clockSize = width * 0.275f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.275f * sizeScale
         val dateSize = clockSize * 0.195f
-        val tf = buildTypeface("sans-serif", config.clockWeight)
-        val dateTf = buildTypeface("sans-serif", 500)
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif", config.clockWeight, customClockTypeface)
 
         val topY = cy - clockSize * 0.55f
         val bottomY = cy + clockSize * 0.45f
@@ -387,12 +479,8 @@ object ClockRenderer {
         val glassRim = config.clockFillStyle == ClockFillStyle.FROSTED_GLASS
         drawOpticalTimeLine(canvas, cx, baselineY, timeParts, paint, glassRim, primaryColor, topY, bottomY, config.clockOpacity)
 
-        val dateY = if (config.showDateAboveClock) {
-            baselineY - clockSize * 0.86f
-        } else {
-            baselineY + clockSize * 0.28f
-        }
-        drawDateLine(canvas, cx, dateY, dateStr, dateSize, dateTf, 0.01f, primaryColor, config)
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.86f else baselineY + clockSize * 0.28f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
     }
 
     private fun drawIosEditorial(
@@ -400,16 +488,16 @@ object ClockRenderer {
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        val clockSize = width * 0.305f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.305f * sizeScale
         val dateSize = clockSize * 0.145f
-        val tf = buildTypeface("serif", config.clockWeight)
-        val dateTf = buildTypeface("sans-serif", 600)
+        val tf = resolveTypeface(config.clockFontFamily, "serif", config.clockWeight, customClockTypeface)
 
         val topY = cy - clockSize * 0.58f
         val bottomY = cy + clockSize * 0.42f
@@ -424,12 +512,8 @@ object ClockRenderer {
         val glassRim = config.clockFillStyle == ClockFillStyle.FROSTED_GLASS
         drawOpticalTimeLine(canvas, cx, baselineY, timeParts, paint, glassRim, primaryColor, topY, bottomY, config.clockOpacity)
 
-        val dateY = if (config.showDateAboveClock) {
-            baselineY - clockSize * 0.88f
-        } else {
-            baselineY + clockSize * 0.26f
-        }
-        drawDateLine(canvas, cx, dateY, dateStr, dateSize, dateTf, 0.14f, primaryColor, config)
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.88f else baselineY + clockSize * 0.26f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
     }
 
     private fun drawIosGlass(
@@ -437,16 +521,16 @@ object ClockRenderer {
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        val clockSize = width * 0.295f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.295f * sizeScale
         val dateSize = clockSize * 0.185f
-        val tf = buildTypeface("sans-serif", config.clockWeight.coerceAtLeast(600))
-        val dateTf = buildTypeface("sans-serif", 500)
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif", config.clockWeight.coerceAtLeast(600), customClockTypeface)
 
         val topY = cy - clockSize * 0.55f
         val bottomY = cy + clockSize * 0.45f
@@ -461,12 +545,8 @@ object ClockRenderer {
         val baselineY = cy + clockSize * 0.34f
         drawOpticalTimeLine(canvas, cx, baselineY, timeParts, paint, true, primaryColor, topY, bottomY, config.clockOpacity)
 
-        val dateY = if (config.showDateAboveClock) {
-            baselineY - clockSize * 0.88f
-        } else {
-            baselineY + clockSize * 0.28f
-        }
-        drawDateLine(canvas, cx, dateY, dateStr, dateSize, dateTf, 0.03f, primaryColor, config, pillBackdrop = true)
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.88f else baselineY + clockSize * 0.28f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = true)
     }
 
     private fun drawHyperOsMagazine(
@@ -474,17 +554,16 @@ object ClockRenderer {
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        // Iconic HyperOS Giant Stacked 2-line clock!
-        val clockSize = width * 0.37f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.37f * sizeScale
         val dateSize = clockSize * 0.145f
-        val tf = buildTypeface("sans-serif-condensed", config.clockWeight.coerceAtLeast(600))
-        val dateTf = buildTypeface("sans-serif", 600)
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif-condensed", config.clockWeight.coerceAtLeast(600), customClockTypeface)
 
         val lineGap = clockSize * 0.83f
         val topBaseline = cy - lineGap * 0.12f
@@ -508,12 +587,8 @@ object ClockRenderer {
             drawGlassSpecularOverlay(canvas, timeParts.minuteStr, cx, botBaseline, paint, primaryColor, topY, bottomY, config.clockOpacity)
         }
 
-        val dateY = if (config.showDateAboveClock) {
-            topBaseline - clockSize * 0.88f
-        } else {
-            botBaseline + clockSize * 0.24f
-        }
-        drawDateLine(canvas, cx, dateY, dateStr, dateSize, dateTf, 0.08f, primaryColor, config, pillBackdrop = true)
+        val dateY = if (config.showDateAboveClock) topBaseline - clockSize * 0.88f else botBaseline + clockSize * 0.24f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = true)
     }
 
     private fun drawHyperOsWide(
@@ -521,16 +596,16 @@ object ClockRenderer {
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        val clockSize = width * 0.265f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.265f * sizeScale
         val dateSize = clockSize * 0.20f
-        val tf = buildTypeface("sans-serif", config.clockWeight)
-        val dateTf = buildTypeface("sans-serif", 500)
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif", config.clockWeight, customClockTypeface)
 
         val topY = cy - clockSize * 0.55f
         val bottomY = cy + clockSize * 0.45f
@@ -545,17 +620,8 @@ object ClockRenderer {
         val glassRim = config.clockFillStyle == ClockFillStyle.FROSTED_GLASS
         drawOpticalTimeLine(canvas, cx, baselineY, timeParts, paint, glassRim, primaryColor, topY, bottomY, config.clockOpacity)
 
-        val formattedDate = if (timeParts.amPm.isNotEmpty() && dateStr.isNotEmpty()) {
-            "$dateStr  ·  ${timeParts.amPm}"
-        } else {
-            dateStr
-        }
-        val dateY = if (config.showDateAboveClock) {
-            baselineY - clockSize * 0.85f
-        } else {
-            baselineY + clockSize * 0.28f
-        }
-        drawDateLine(canvas, cx, dateY, formattedDate, dateSize, dateTf, 0.05f, primaryColor, config)
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.85f else baselineY + clockSize * 0.28f
+        return DateAnchor(cx, dateY, dateSize, Paint.Align.CENTER, defaultPill = false)
     }
 
     private fun drawHyperOsMinimal(
@@ -563,16 +629,16 @@ object ClockRenderer {
         width: Int,
         cx: Float,
         cy: Float,
+        sizeScale: Float,
         timeParts: TimeParts,
-        dateStr: String,
         config: WallpaperConfig,
         primaryColor: Int,
-        secondaryColor: Int
-    ) {
-        val clockSize = width * 0.25f * config.clockSizeScale
+        secondaryColor: Int,
+        customClockTypeface: Typeface?
+    ): DateAnchor {
+        val clockSize = width * 0.25f * sizeScale
         val dateSize = clockSize * 0.21f
-        val tf = buildTypeface("sans-serif-condensed", config.clockWeight)
-        val dateTf = buildTypeface("sans-serif", 600)
+        val tf = resolveTypeface(config.clockFontFamily, "sans-serif-condensed", config.clockWeight, customClockTypeface)
 
         val timeText = "${timeParts.hourStr}:${timeParts.minuteStr}"
         val topY = cy - clockSize * 0.50f
@@ -595,7 +661,6 @@ object ClockRenderer {
 
         val baselineY = cy + clockSize * 0.30f
 
-        // Vertical accent bar ala HyperOS Editorial
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, topY, 0f, bottomY,
@@ -617,18 +682,8 @@ object ClockRenderer {
             drawGlassSpecularOverlay(canvas, timeText, textLeft, baselineY, paint, primaryColor, topY, bottomY, config.clockOpacity)
         }
 
-        if (dateStr.isNotEmpty()) {
-            val dateY = if (config.showDateAboveClock) {
-                baselineY - clockSize * 0.88f
-            } else {
-                baselineY + clockSize * 0.28f
-            }
-            drawDateLine(
-                canvas, textLeft, dateY, dateStr.uppercase(),
-                dateSize, dateTf, 0.10f, primaryColor, config,
-                align = Paint.Align.LEFT
-            )
-        }
+        val dateY = if (config.showDateAboveClock) baselineY - clockSize * 0.88f else baselineY + clockSize * 0.28f
+        return DateAnchor(textLeft, dateY, dateSize, Paint.Align.LEFT, defaultPill = false)
     }
 
     private fun applyAlpha(color: Int, alpha: Int): Int {

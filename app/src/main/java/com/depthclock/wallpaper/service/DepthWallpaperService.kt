@@ -62,16 +62,22 @@ class DepthWallpaperService : WallpaperService() {
         private var loadedRevision: Long = -1L
         private var loadedHomeRevision: Long = -1L
         private var loadedUseCustomHome: Boolean = false
+        private var loadedFontRevision: Long = -1L
 
         private var bgBitmap: Bitmap? = null
         private var fgBitmap: Bitmap? = null
         private var blurredBackdrop: Bitmap? = null
         private var edgeColors: DepthRenderer.EdgeColors? = null
         private var homeBgBitmap: Bitmap? = null
+        private var homeFgBitmap: Bitmap? = null
         private var homeBlurredBackdrop: Bitmap? = null
         private var homeEdgeColors: DepthRenderer.EdgeColors? = null
+        private var homeAdaptivePrimary: Int? = null
+        private var homeAdaptiveSecondary: Int? = null
         private var adaptivePrimary: Int? = null
         private var adaptiveSecondary: Int? = null
+        private var customClockTypeface: android.graphics.Typeface? = null
+        private var customDateTypeface: android.graphics.Typeface? = null
 
         private var surfaceWidth: Int = 1080
         private var surfaceHeight: Int = 2340
@@ -274,13 +280,23 @@ class DepthWallpaperService : WallpaperService() {
                 releaseHomeBitmaps()
                 if (config.useCustomHomeWallpaper && repository.hasHomePhoto()) {
                     homeBgBitmap = repository.loadHomeBackground(preferLowMemory = true)
+                    homeFgBitmap = repository.loadHomeForeground()
                     homeBgBitmap?.let { hbmp ->
+                        val hp = ColorPaletteExtractor.extract(hbmp)
+                        homeAdaptivePrimary = hp.primaryColor
+                        homeAdaptiveSecondary = hp.secondaryColor
                         homeBlurredBackdrop = DepthRenderer.createBlurredBackdrop(hbmp)
                         homeEdgeColors = DepthRenderer.extractEdgeColors(hbmp)
                     }
                 }
                 loadedUseCustomHome = config.useCustomHomeWallpaper
                 loadedHomeRevision = config.homeImageRevision
+            }
+
+            if (loadedFontRevision != config.fontRevision) {
+                customClockTypeface = repository.loadCustomClockTypeface()
+                customDateTypeface = repository.loadCustomDateTypeface()
+                loadedFontRevision = config.fontRevision
             }
         }
 
@@ -296,10 +312,14 @@ class DepthWallpaperService : WallpaperService() {
 
         private fun releaseHomeBitmaps() {
             homeBgBitmap?.let { if (!it.isRecycled) it.recycle() }
+            homeFgBitmap?.let { if (!it.isRecycled) it.recycle() }
             homeBlurredBackdrop?.let { if (!it.isRecycled) it.recycle() }
             homeBgBitmap = null
+            homeFgBitmap = null
             homeBlurredBackdrop = null
             homeEdgeColors = null
+            homeAdaptivePrimary = null
+            homeAdaptiveSecondary = null
         }
 
         private fun releaseBitmaps() {
@@ -328,7 +348,6 @@ class DepthWallpaperService : WallpaperService() {
         private fun registerSensor() {
             if (sensorRegistered) return
             val sm = sensorManager ?: return
-            // Prefer GAME_ROTATION_VECTOR (no magnetometer wakeups -> lower battery on S23!)
             val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
                 ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: return
@@ -349,7 +368,6 @@ class DepthWallpaperService : WallpaperService() {
             if (event == null || !isParallaxAllowedNow()) return
 
             val now = SystemClock.uptimeMillis()
-            // Cap parallax frame updates to ~24 FPS (42ms) for ultra-low GPU/battery cost
             if (now - lastParallaxFrameMs < 42L) return
 
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
@@ -363,7 +381,6 @@ class DepthWallpaperService : WallpaperService() {
                 return
             }
 
-            // Slowly drift baseline so normal holding posture recenters naturally
             val baseP = baselinePitch!!
             val baseR = baselineRoll!!
             baselinePitch = baseP + (pitch - baseP) * 0.03f
@@ -375,7 +392,6 @@ class DepthWallpaperService : WallpaperService() {
             smoothTiltX += (targetX - smoothTiltX) * 0.25f
             smoothTiltY += (targetY - smoothTiltY) * 0.25f
 
-            // Auto-sleep: skip redraw entirely when phone is held still!
             val delta = abs(smoothTiltX - lastRenderedTiltX) + abs(smoothTiltY - lastRenderedTiltY)
             if (delta < 0.012f) return
 
@@ -428,8 +444,13 @@ class DepthWallpaperService : WallpaperService() {
                         blurredBackdrop = blurredBackdrop,
                         edgeColors = edgeColors,
                         homeBackground = homeBgBitmap,
+                        homeForeground = homeFgBitmap,
                         homeBlurredBackdrop = homeBlurredBackdrop,
                         homeEdgeColors = homeEdgeColors,
+                        homeAdaptivePrimary = homeAdaptivePrimary,
+                        homeAdaptiveSecondary = homeAdaptiveSecondary,
+                        customClockTypeface = customClockTypeface,
+                        customDateTypeface = customDateTypeface,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         isHomeScreen = isCurrentlyHomeScreen()

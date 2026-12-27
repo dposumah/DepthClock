@@ -65,13 +65,21 @@ fun LivePreviewCanvas(
     blurredBackdrop: Bitmap?,
     edgeColors: DepthRenderer.EdgeColors?,
     homeBackground: Bitmap?,
+    homeForeground: Bitmap?,
     homeBlurredBackdrop: Bitmap?,
     homeEdgeColors: DepthRenderer.EdgeColors?,
+    homeAdaptivePrimary: Int?,
+    homeAdaptiveSecondary: Int?,
+    customClockTypeface: android.graphics.Typeface?,
+    customDateTypeface: android.graphics.Typeface?,
     isProcessing: Boolean,
     processingMessage: String,
     previewHomeScreen: Boolean,
+    dragLabel: String,
+    dragPosX: Float,
+    dragPosY: Float,
     onTogglePreviewMode: () -> Unit,
-    onClockDragged: (newPosX: Float, newPosY: Float) -> Unit,
+    onTargetDragged: (newPosX: Float, newPosY: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // Tick once every 15s in preview so clock stays live
@@ -135,7 +143,7 @@ fun LivePreviewCanvas(
                 )
             }
 
-            if (!previewHomeScreen) {
+            if (!(previewHomeScreen && config.lockScreenOnlyClock)) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -151,7 +159,7 @@ fun LivePreviewCanvas(
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
-                        text = "Seret jam",
+                        text = dragLabel,
                         color = Color(0xFF94A3B8),
                         fontSize = 9.sp
                     )
@@ -176,20 +184,20 @@ fun LivePreviewCanvas(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(config.clockPosX, config.clockPosY, previewHomeScreen) {
+                    .pointerInput(dragPosX, dragPosY, dragLabel, previewHomeScreen, config.lockScreenOnlyClock) {
                         if (previewHomeScreen && config.lockScreenOnlyClock) return@pointerInput
-                        var curX = config.clockPosX
-                        var curY = config.clockPosY
+                        var curX = dragPosX
+                        var curY = dragPosY
                         detectDragGestures(
                             onDragStart = {
-                                curX = config.clockPosX
-                                curY = config.clockPosY
+                                curX = dragPosX
+                                curY = dragPosY
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                curX = (curX + dragAmount.x / size.width.toFloat()).coerceIn(0.12f, 0.88f)
-                                curY = (curY + dragAmount.y / size.height.toFloat()).coerceIn(0.08f, 0.70f)
-                                onClockDragged(curX, curY)
+                                curX = (curX + dragAmount.x / size.width.toFloat()).coerceIn(0.08f, 0.92f)
+                                curY = (curY + dragAmount.y / size.height.toFloat()).coerceIn(0.06f, 0.86f)
+                                onTargetDragged(curX, curY)
                             }
                         )
                     }
@@ -209,8 +217,13 @@ fun LivePreviewCanvas(
                         blurredBackdrop = blurredBackdrop,
                         edgeColors = edgeColors,
                         homeBackground = homeBackground,
+                        homeForeground = homeForeground,
                         homeBlurredBackdrop = homeBlurredBackdrop,
                         homeEdgeColors = homeEdgeColors,
+                        homeAdaptivePrimary = homeAdaptivePrimary,
+                        homeAdaptiveSecondary = homeAdaptiveSecondary,
+                        customClockTypeface = customClockTypeface,
+                        customDateTypeface = customDateTypeface,
                         tiltX = demoTiltX,
                         tiltY = demoTiltY,
                         isHomeScreen = previewHomeScreen

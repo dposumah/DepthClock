@@ -118,9 +118,16 @@ fun MaskBrushEditorDialog(
     adaptiveSecondary: Int?,
     blurredBackdrop: Bitmap?,
     edgeColors: DepthRenderer.EdgeColors?,
+    customClockTypeface: android.graphics.Typeface? = null,
+    customDateTypeface: android.graphics.Typeface? = null,
+    isForHome: Boolean = false,
     onDismiss: () -> Unit,
     onSaveEditedMask: (Bitmap) -> Unit
 ) {
+    val activePhotoScale = if (isForHome) config.homePhotoScale else config.photoScale
+    val activePhotoOffX = if (isForHome) config.homePhotoOffsetX else config.photoOffsetX
+    val activePhotoOffY = if (isForHome) config.homePhotoOffsetY else config.photoOffsetY
+    val activeClockPosY = if (isForHome) config.homeClockPosY else config.clockPosY
     BackHandler(onBack = onDismiss)
 
     val haptics = LocalHapticFeedback.current
@@ -226,9 +233,9 @@ fun MaskBrushEditorDialog(
             srcH = bmpH,
             dstW = vw,
             dstH = vh,
-            userScale = config.photoScale,
-            offsetX = config.photoOffsetX,
-            offsetY = config.photoOffsetY,
+            userScale = activePhotoScale,
+            offsetX = activePhotoOffX,
+            offsetY = activePhotoOffY,
             outRect = photoRect
         )
         if (photoRect.width() <= 1f || photoRect.height() <= 1f) return null
@@ -247,9 +254,9 @@ fun MaskBrushEditorDialog(
             srcH = bmpH,
             dstW = vw,
             dstH = vh,
-            userScale = config.photoScale,
-            offsetX = config.photoOffsetX,
-            offsetY = config.photoOffsetY,
+            userScale = activePhotoScale,
+            offsetX = activePhotoOffX,
+            offsetY = activePhotoOffY,
             outRect = photoRect
         )
         if (photoRect.width() <= 1f) return 20f
@@ -326,9 +333,8 @@ fun MaskBrushEditorDialog(
             vpPanX = 0f
             vpPanY = 0f
         } else {
-            // Auto-focus right onto the clock/subject overlap zone (e.g., headband/bando)!
             val vh = canvasSize.height.toFloat()
-            val targetClockY = vh * config.clockPosY
+            val targetClockY = vh * activeClockPosY
             val clamped = clampPan(0f, (vh * 0.45f - targetClockY) * (newZoom - 1f), newZoom)
             vpPanX = clamped.first
             vpPanY = clamped.second
@@ -626,13 +632,27 @@ fun MaskBrushEditorDialog(
                             height = vh,
                             background = background,
                             foreground = workingFg,
-                            config = config.copy(depthEnabled = true, parallaxEnabled = false),
+                            config = config.copy(
+                                depthEnabled = true,
+                                homeDepthEnabled = true,
+                                lockScreenOnlyClock = false,
+                                homeBlurAmount = 0f,
+                                parallaxEnabled = false
+                            ),
                             calendar = cal,
                             adaptivePrimary = adaptivePrimary,
                             adaptiveSecondary = adaptiveSecondary,
                             blurredBackdrop = blurredBackdrop,
                             edgeColors = edgeColors,
-                            isHomeScreen = false
+                            homeBackground = if (isForHome) background else null,
+                            homeForeground = if (isForHome) workingFg else null,
+                            homeBlurredBackdrop = if (isForHome) blurredBackdrop else null,
+                            homeEdgeColors = if (isForHome) edgeColors else null,
+                            homeAdaptivePrimary = if (isForHome) adaptivePrimary else null,
+                            homeAdaptiveSecondary = if (isForHome) adaptiveSecondary else null,
+                            customClockTypeface = customClockTypeface,
+                            customDateTypeface = customDateTypeface,
+                            isHomeScreen = isForHome
                         )
 
                         if (showHighlight) {
@@ -641,9 +661,9 @@ fun MaskBrushEditorDialog(
                                 srcH = bmpH,
                                 dstW = vw,
                                 dstH = vh,
-                                userScale = config.photoScale,
-                                offsetX = config.photoOffsetX,
-                                offsetY = config.photoOffsetY,
+                                userScale = activePhotoScale,
+                                offsetX = activePhotoOffX,
+                                offsetY = activePhotoOffY,
                                 outRect = hlRect
                             )
                             nc.drawBitmap(highlightBitmap, null, hlRect, hlPaint)
@@ -701,13 +721,27 @@ fun MaskBrushEditorDialog(
                                     height = canvasSize.height,
                                     background = background,
                                     foreground = workingFg,
-                                    config = config.copy(depthEnabled = true, parallaxEnabled = false),
+                                    config = config.copy(
+                                        depthEnabled = true,
+                                        homeDepthEnabled = true,
+                                        lockScreenOnlyClock = false,
+                                        homeBlurAmount = 0f,
+                                        parallaxEnabled = false
+                                    ),
                                     calendar = cal,
                                     adaptivePrimary = adaptivePrimary,
                                     adaptiveSecondary = adaptiveSecondary,
                                     blurredBackdrop = blurredBackdrop,
                                     edgeColors = edgeColors,
-                                    isHomeScreen = false
+                                    homeBackground = if (isForHome) background else null,
+                                    homeForeground = if (isForHome) workingFg else null,
+                                    homeBlurredBackdrop = if (isForHome) blurredBackdrop else null,
+                                    homeEdgeColors = if (isForHome) edgeColors else null,
+                                    homeAdaptivePrimary = if (isForHome) adaptivePrimary else null,
+                                    homeAdaptiveSecondary = if (isForHome) adaptiveSecondary else null,
+                                    customClockTypeface = customClockTypeface,
+                                    customDateTypeface = customDateTypeface,
+                                    isHomeScreen = isForHome
                                 )
 
                                 if (showHighlight) {
@@ -716,9 +750,9 @@ fun MaskBrushEditorDialog(
                                         srcH = bmpH,
                                         dstW = canvasSize.width,
                                         dstH = canvasSize.height,
-                                        userScale = config.photoScale,
-                                        offsetX = config.photoOffsetX,
-                                        offsetY = config.photoOffsetY,
+                                        userScale = activePhotoScale,
+                                        offsetX = activePhotoOffX,
+                                        offsetY = activePhotoOffY,
                                         outRect = hlRect
                                     )
                                     nc.drawBitmap(highlightBitmap, null, hlRect, hlPaint)

@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -63,6 +64,7 @@ import com.depthclock.wallpaper.engine.ColorPaletteExtractor
 import com.depthclock.wallpaper.engine.DemoWallpaperGenerator
 import com.depthclock.wallpaper.engine.DepthRenderer
 import com.depthclock.wallpaper.engine.SubjectSegmenterHelper
+import com.depthclock.wallpaper.model.ClockFontFamily
 import com.depthclock.wallpaper.model.WallpaperConfig
 import com.depthclock.wallpaper.model.WallpaperSource
 import com.depthclock.wallpaper.service.DepthWallpaperService
@@ -85,35 +87,48 @@ fun DepthClockApp() {
     val repository = remember { WallpaperRepository(context) }
 
     var config by remember { mutableStateOf(repository.loadConfig()) }
+
+    // Lock Screen state
     var bgBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var fgBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
     var edgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
-
-    var homeBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var homeBlurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
-    var homeEdgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
-    var hasHomePhoto by remember { mutableStateOf(repository.hasHomePhoto()) }
-
     var adaptivePrimary by remember { mutableStateOf<Int?>(null) }
     var adaptiveSecondary by remember { mutableStateOf<Int?>(null) }
     var hasUserPhoto by remember { mutableStateOf(repository.hasUserPhoto()) }
     var hasRawMask by remember { mutableStateOf(repository.hasRawMask()) }
+
+    // Dedicated Home Screen Depth state
+    var homeBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var homeFgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var homeBlurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
+    var homeEdgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
+    var homeAdaptivePrimary by remember { mutableStateOf<Int?>(null) }
+    var homeAdaptiveSecondary by remember { mutableStateOf<Int?>(null) }
+    var hasHomePhoto by remember { mutableStateOf(repository.hasHomePhoto()) }
+    var hasHomeRawMask by remember { mutableStateOf(repository.hasHomeRawMask()) }
+
+    // Optional imported .ttf/.otf font state
+    var customClockTypeface by remember { mutableStateOf<Typeface?>(null) }
+    var customDateTypeface by remember { mutableStateOf<Typeface?>(null) }
+    var hasCustomClockFont by remember { mutableStateOf(repository.hasCustomClockFont()) }
+    var hasCustomDateFont by remember { mutableStateOf(repository.hasCustomDateFont()) }
 
     var isProcessing by remember { mutableStateOf(false) }
     var processingMessage by remember { mutableStateOf("") }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var editingDateSubTab by remember { mutableStateOf(false) }
     var previewHomeScreen by remember { mutableStateOf(false) }
     var showSamsungGuide by remember { mutableStateOf(false) }
 
-    // Interactive Mask Brush Editor state
+    // Interactive Mask Brush Editor state (shared for BOTH Lock Screen & Home Screen!)
     var showMaskBrushEditor by remember { mutableStateOf(false) }
+    var maskBrushIsForHome by remember { mutableStateOf(false) }
     var brushInitialMask by remember { mutableStateOf<Bitmap?>(null) }
     var brushAiResetMask by remember { mutableStateOf<Bitmap?>(null) }
 
-    // Persist config updates & notify live wallpaper
     fun updateConfig(newConfig: WallpaperConfig) {
         config = newConfig
         repository.saveConfig(newConfig, notifyWallpaper = true)
@@ -148,41 +163,54 @@ fun DepthClockApp() {
         }
     }
 
-    // Load dedicated Home Screen photo on startup if present
+    // Load dedicated Home Screen photo + depth cutout + custom fonts on startup
     LaunchedEffect(Unit) {
-        if (repository.hasHomePhoto()) {
-            val hbmp = withContext(Dispatchers.IO) {
-                repository.loadHomeBackground(preferLowMemory = false)
+        withContext(Dispatchers.IO) {
+            val ctf = repository.loadCustomClockTypeface()
+            val dtf = repository.loadCustomDateTypeface()
+            withContext(Dispatchers.Main) {
+                customClockTypeface = ctf
+                customDateTypeface = dtf
+                hasCustomClockFont = ctf != null
+                hasCustomDateFont = dtf != null
             }
-            if (hbmp != null) {
-                val derived = withContext(Dispatchers.Default) {
-                    Pair(
+
+            if (repository.hasHomePhoto()) {
+                val hbmp = repository.loadHomeBackground(preferLowMemory = false)
+                val hfg = repository.loadHomeForeground()
+                if (hbmp != null) {
+                    val derived = Triple(
+                        ColorPaletteExtractor.extract(hbmp),
                         DepthRenderer.createBlurredBackdrop(hbmp),
                         DepthRenderer.extractEdgeColors(hbmp)
                     )
+                    withContext(Dispatchers.Main) {
+                        homeBgBitmap = hbmp
+                        homeFgBitmap = hfg
+                        homeAdaptivePrimary = derived.first.primaryColor
+                        homeAdaptiveSecondary = derived.first.secondaryColor
+                        homeBlurredBackdrop = derived.second
+                        homeEdgeColors = derived.third
+                        hasHomePhoto = true
+                        hasHomeRawMask = repository.hasHomeRawMask()
+                    }
                 }
-                homeBgBitmap = hbmp
-                homeBlurredBackdrop = derived.first
-                homeEdgeColors = derived.second
-                hasHomePhoto = true
             }
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            // Let Compose & GC reclaim preview bitmaps cleanly
-        }
+        onDispose {}
     }
 
-    // Lock Screen Photo Picker launcher (no READ_EXTERNAL_STORAGE permission needed!)
+    // Lock Screen Photo Picker (with automatic AI subject segmentation)
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             isProcessing = true
-            processingMessage = "Memuat foto..."
+            processingMessage = "Memuat foto Lock..."
             statusBanner = null
             try {
                 val loaded = SubjectSegmenterHelper.loadScaledBitmapFromUri(context, uri)
@@ -233,7 +261,7 @@ fun DepthClockApp() {
         }
     }
 
-    // Dedicated Home Screen Photo Picker launcher
+    // Home Screen Photo Picker (with automatic AI subject segmentation for FULL Home Depth Clock!)
     val pickHomePhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -243,23 +271,41 @@ fun DepthClockApp() {
             processingMessage = "Memuat foto Home..."
             try {
                 val loaded = SubjectSegmenterHelper.loadScaledBitmapFromUri(context, uri)
+                val seg = SubjectSegmenterHelper.segmentSubject(
+                    context = context,
+                    sourceBitmap = loaded,
+                    threshold = config.homeMaskThreshold,
+                    feather = config.homeMaskFeather,
+                    onStatus = { msg -> processingMessage = msg }
+                )
                 withContext(Dispatchers.IO) {
-                    repository.saveHomeBackground(loaded)
+                    repository.saveHomeBackground(seg.background)
+                    repository.saveHomeRawConfidenceMask(seg.rawConfidenceMask, alsoSaveAiBackup = true)
+                    repository.saveHomeForeground(seg.foregroundCutout)
                 }
                 val derived = withContext(Dispatchers.Default) {
-                    Pair(
-                        DepthRenderer.createBlurredBackdrop(loaded),
-                        DepthRenderer.extractEdgeColors(loaded)
+                    Triple(
+                        ColorPaletteExtractor.extract(seg.background),
+                        DepthRenderer.createBlurredBackdrop(seg.background),
+                        DepthRenderer.extractEdgeColors(seg.background)
                     )
                 }
-                homeBgBitmap = loaded
-                homeBlurredBackdrop = derived.first
-                homeEdgeColors = derived.second
+                homeBgBitmap = seg.background
+                homeFgBitmap = seg.foregroundCutout
+                homeAdaptivePrimary = derived.first.primaryColor
+                homeAdaptiveSecondary = derived.first.secondaryColor
+                homeBlurredBackdrop = derived.second
+                homeEdgeColors = derived.third
                 hasHomePhoto = true
+                hasHomeRawMask = true
                 previewHomeScreen = true
+                Toast.makeText(context, "Foto Home & efek Depth siap!", Toast.LENGTH_SHORT).show()
                 updateConfig(
                     config.copy(
                         useCustomHomeWallpaper = true,
+                        homeDepthEnabled = true,
+                        lockScreenOnlyClock = false,
+                        homeBlurAmount = 0f,
                         homePhotoScale = 1.0f,
                         homePhotoOffsetX = 0.0f,
                         homePhotoOffsetY = 0.0f,
@@ -278,7 +324,7 @@ fun DepthClockApp() {
         }
     }
 
-    // Manual transparent PNG cutout picker
+    // Manual transparent PNG cutout picker for Lock Screen
     val pickCutoutLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -309,22 +355,72 @@ fun DepthClockApp() {
         }
     }
 
-    fun openMaskBrushEditor() {
-        val currentBg = bgBitmap ?: return
-        val currentFg = fgBitmap
+    // Custom .ttf / .otf Font importers
+    val pickClockFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { repository.importFontFromUri(uri, forDate = false) }
+            if (ok) {
+                val tf = withContext(Dispatchers.IO) { repository.loadCustomClockTypeface() }
+                customClockTypeface = tf
+                hasCustomClockFont = tf != null
+                Toast.makeText(context, "Font jam berhasil diimpor!", Toast.LENGTH_SHORT).show()
+                updateConfig(
+                    config.copy(
+                        clockFontFamily = ClockFontFamily.CUSTOM_FILE,
+                        fontRevision = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                Toast.makeText(context, "File font tidak valid. Pilih file .ttf atau .otf.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val pickDateFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { repository.importFontFromUri(uri, forDate = true) }
+            if (ok) {
+                val tf = withContext(Dispatchers.IO) { repository.loadCustomDateTypeface() }
+                customDateTypeface = tf
+                hasCustomDateFont = tf != null
+                Toast.makeText(context, "Font tanggal berhasil diimpor!", Toast.LENGTH_SHORT).show()
+                updateConfig(
+                    config.copy(
+                        dateFontFamily = ClockFontFamily.CUSTOM_FILE,
+                        fontRevision = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                Toast.makeText(context, "File font tidak valid. Pilih file .ttf atau .otf.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun openMaskBrushEditor(isForHome: Boolean) {
+        val currentBg = if (isForHome) homeBgBitmap else bgBitmap
+        if (currentBg == null) return
+        val currentFg = if (isForHome) homeFgBitmap else fgBitmap
+
         scope.launch {
             isProcessing = true
-            processingMessage = "Membuka Kuas Depth..."
+            processingMessage = if (isForHome) "Membuka Kuas Home..." else "Membuka Kuas Depth..."
             val masks = withContext(Dispatchers.Default) {
                 val startMask = if (currentFg != null && !currentFg.isRecycled) {
                     repository.extractAlphaMaskFromForeground(currentFg)
                 } else {
-                    repository.loadRawConfidenceMask()
-                        ?: Bitmap.createBitmap(currentBg.width, currentBg.height, Bitmap.Config.ARGB_8888)
+                    val raw = if (isForHome) repository.loadHomeRawConfidenceMask() else repository.loadRawConfidenceMask()
+                    raw ?: Bitmap.createBitmap(currentBg.width, currentBg.height, Bitmap.Config.ARGB_8888)
                 }
-                val aiBackup = repository.loadAiBackupMask()
+                val aiBackup = if (isForHome) repository.loadHomeAiBackupMask() else repository.loadAiBackupMask()
                 Pair(startMask, aiBackup)
             }
+            maskBrushIsForHome = isForHome
             brushInitialMask = masks.first
             brushAiResetMask = masks.second
             isProcessing = false
@@ -353,283 +449,376 @@ fun DepthClockApp() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Top Header Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "DepthClock",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "iOS & HyperOS Depth · Galaxy S23",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp
-                )
-            }
+    // Decide what dragging directly on the preview moves (Day/Date, Home Clock, or Lock Clock!)
+    val isDraggingDate = !previewHomeScreen &&
+        EditorTab.entries[selectedTab] == EditorTab.CLOCK &&
+        editingDateSubTab &&
+        config.dateFreePosition
+    val isDraggingHomeClock = previewHomeScreen &&
+        config.useCustomHomeWallpaper &&
+        homeBgBitmap != null
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(onClick = { showSamsungGuide = true }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                        contentDescription = "Panduan Samsung S23",
-                        tint = Color(0xFF94A3B8)
-                    )
-                }
-                Button(
-                    onClick = { launchLiveWallpaperPicker() },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text("Terapkan", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Upper Live Interactive S23 Preview (takes ~47% height)
-        LivePreviewCanvas(
-            config = config,
-            background = bgBitmap,
-            foreground = fgBitmap,
-            adaptivePrimary = adaptivePrimary,
-            adaptiveSecondary = adaptiveSecondary,
-            blurredBackdrop = blurredBackdrop,
-            edgeColors = edgeColors,
-            homeBackground = homeBgBitmap,
-            homeBlurredBackdrop = homeBlurredBackdrop,
-            homeEdgeColors = homeEdgeColors,
-            isProcessing = isProcessing,
-            processingMessage = processingMessage,
-            previewHomeScreen = previewHomeScreen,
-            onTogglePreviewMode = { previewHomeScreen = !previewHomeScreen },
-            onClockDragged = { nx, ny ->
-                updateConfig(config.copy(clockPosX = nx, clockPosY = ny))
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.47f)
-                .padding(vertical = 6.dp)
-        )
-
-        // Lower Studio Control Sheet (takes ~53% height)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.53f)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    EditorTab.entries.forEachIndexed { idx, tab ->
-                        Tab(
-                            selected = selectedTab == idx,
-                            onClick = {
-                                selectedTab = idx
-                                // Auto-focus preview on Home when opening Home tab, and Lock for Lock/Clock/Color
-                                when (tab) {
-                                    EditorTab.HOME -> previewHomeScreen = true
-                                    EditorTab.PHOTO, EditorTab.CLOCK, EditorTab.COLOR -> previewHomeScreen = false
-                                    EditorTab.BATTERY -> Unit
-                                }
-                            },
-                            text = {
-                                Text(
-                                    text = tab.label,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Box(modifier = Modifier.fillMaxSize()) {
-                    when (EditorTab.entries[selectedTab]) {
-                        EditorTab.PHOTO -> PhotoAndDepthPanel(
-                            config = config,
-                            hasUserPhoto = hasUserPhoto,
-                            hasRawMask = hasRawMask,
-                            statusBanner = statusBanner,
-                            onPickPhoto = {
-                                pickPhotoLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onImportCutout = { pickCutoutLauncher.launch("image/png") },
-                            onSelectDemo = { src ->
-                                statusBanner = null
-                                updateConfig(config.copy(source = src))
-                            },
-                            onFitWidth = {
-                                val bmp = bgBitmap
-                                if (bmp != null) {
-                                    val fitScale = DepthRenderer.computeFitWidthScale(
-                                        srcW = bmp.width,
-                                        srcH = bmp.height,
-                                        dstW = 1080,
-                                        dstH = 2340
-                                    )
-                                    updateConfig(
-                                        config.copy(
-                                            photoScale = fitScale,
-                                            photoOffsetX = 0f
-                                        )
-                                    )
-                                }
-                            },
-                            onOpenMaskBrush = { openMaskBrushEditor() },
-                            onConfigChange = { updateConfig(it) },
-                            onRebuildMask = { threshold, feather ->
-                                scope.launch {
-                                    isProcessing = true
-                                    processingMessage = "Menyesuaikan tepi objek..."
-                                    val rebuilt = withContext(Dispatchers.Default) {
-                                        repository.rebuildForegroundFromRawMask(threshold, feather)
-                                    }
-                                    if (rebuilt != null) {
-                                        fgBitmap = rebuilt
-                                        updateConfig(
-                                            config.copy(
-                                                maskThreshold = threshold,
-                                                maskFeather = feather,
-                                                imageRevision = System.currentTimeMillis()
-                                            )
-                                        )
-                                    }
-                                    isProcessing = false
-                                }
-                            }
-                        )
-
-                        EditorTab.CLOCK -> ClockStylePanel(
-                            config = config,
-                            onConfigChange = { updateConfig(it) }
-                        )
-
-                        EditorTab.COLOR -> ColorAndGlassPanel(
-                            config = config,
-                            onConfigChange = { updateConfig(it) }
-                        )
-
-                        EditorTab.HOME -> HomeScreenPanel(
-                            config = config,
-                            hasHomePhoto = hasHomePhoto,
-                            onPickHomePhoto = {
-                                pickHomePhotoLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onFitHomeWidth = {
-                                val hbmp = homeBgBitmap
-                                if (hbmp != null) {
-                                    val fitScale = DepthRenderer.computeFitWidthScale(
-                                        srcW = hbmp.width,
-                                        srcH = hbmp.height,
-                                        dstW = 1080,
-                                        dstH = 2340
-                                    )
-                                    updateConfig(
-                                        config.copy(
-                                            homePhotoScale = fitScale,
-                                            homePhotoOffsetX = 0f
-                                        )
-                                    )
-                                }
-                            },
-                            onConfigChange = { updateConfig(it) }
-                        )
-
-                        EditorTab.BATTERY -> BatteryAndS23Panel(
-                            config = config,
-                            onConfigChange = { updateConfig(it) },
-                            onOpenSamsungGuide = { showSamsungGuide = true }
-                        )
-                    }
-                }
-            }
-        }
+    val dragLabel = when {
+        isDraggingDate -> "Seret tgl"
+        isDraggingHomeClock -> "Seret jam"
+        else -> "Seret jam"
+    }
+    val dragPosX = when {
+        isDraggingDate -> config.datePosX
+        isDraggingHomeClock -> config.homeClockPosX
+        else -> config.clockPosX
+    }
+    val dragPosY = when {
+        isDraggingDate -> config.datePosY
+        isDraggingHomeClock -> config.homeClockPosY
+        else -> config.clockPosY
     }
 
-    if (showMaskBrushEditor && bgBitmap != null && brushInitialMask != null) {
-        MaskBrushEditorDialog(
-            background = bgBitmap!!,
-            initialMask = brushInitialMask!!,
-            aiResetMask = brushAiResetMask,
-            config = config,
-            adaptivePrimary = adaptivePrimary,
-            adaptiveSecondary = adaptiveSecondary,
-            blurredBackdrop = blurredBackdrop,
-            edgeColors = edgeColors,
-            onDismiss = { showMaskBrushEditor = false },
-            onSaveEditedMask = { editedMask ->
-                showMaskBrushEditor = false
-                scope.launch {
-                    isProcessing = true
-                    processingMessage = "Menyimpan perbaikan depth..."
-                    val updatedFg = withContext(Dispatchers.Default) {
-                        repository.applyDirectAlphaMaskAndSave(editedMask)
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Top Header Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "DepthClock",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "iOS & HyperOS Depth · Galaxy S23",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(onClick = { showSamsungGuide = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = "Panduan Samsung S23",
+                            tint = Color(0xFF94A3B8)
+                        )
                     }
-                    if (!editedMask.isRecycled) editedMask.recycle()
-                    if (updatedFg != null) {
-                        fgBitmap = updatedFg
-                        hasRawMask = true
-                        statusBanner = "Area depth berhasil diperbaiki dengan kuas!"
-                        updateConfig(
+                    Button(
+                        onClick = { launchLiveWallpaperPicker() },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("Terapkan", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Upper Live Interactive S23 Preview
+            LivePreviewCanvas(
+                config = config,
+                background = bgBitmap,
+                foreground = fgBitmap,
+                adaptivePrimary = adaptivePrimary,
+                adaptiveSecondary = adaptiveSecondary,
+                blurredBackdrop = blurredBackdrop,
+                edgeColors = edgeColors,
+                homeBackground = homeBgBitmap,
+                homeForeground = homeFgBitmap,
+                homeBlurredBackdrop = homeBlurredBackdrop,
+                homeEdgeColors = homeEdgeColors,
+                homeAdaptivePrimary = homeAdaptivePrimary,
+                homeAdaptiveSecondary = homeAdaptiveSecondary,
+                customClockTypeface = customClockTypeface,
+                customDateTypeface = customDateTypeface,
+                isProcessing = isProcessing,
+                processingMessage = processingMessage,
+                previewHomeScreen = previewHomeScreen,
+                dragLabel = dragLabel,
+                dragPosX = dragPosX,
+                dragPosY = dragPosY,
+                onTogglePreviewMode = { previewHomeScreen = !previewHomeScreen },
+                onTargetDragged = { nx, ny ->
+                    when {
+                        isDraggingDate -> updateConfig(config.copy(datePosX = nx, datePosY = ny))
+                        isDraggingHomeClock -> updateConfig(
                             config.copy(
-                                depthEnabled = true,
-                                imageRevision = System.currentTimeMillis()
+                                homeClockPosX = nx.coerceIn(0.12f, 0.88f),
+                                homeClockPosY = ny.coerceIn(0.08f, 0.78f)
+                            )
+                        )
+                        else -> updateConfig(
+                            config.copy(
+                                clockPosX = nx.coerceIn(0.12f, 0.88f),
+                                clockPosY = ny.coerceIn(0.08f, 0.78f)
                             )
                         )
                     }
-                    isProcessing = false
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.47f)
+                    .padding(vertical = 6.dp)
+            )
+
+            // Lower Studio Control Sheet
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.53f)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ) {
+                        EditorTab.entries.forEachIndexed { idx, tab ->
+                            Tab(
+                                selected = selectedTab == idx,
+                                onClick = {
+                                    selectedTab = idx
+                                    when (tab) {
+                                        EditorTab.HOME -> previewHomeScreen = true
+                                        EditorTab.PHOTO, EditorTab.CLOCK, EditorTab.COLOR -> previewHomeScreen = false
+                                        EditorTab.BATTERY -> Unit
+                                    }
+                                },
+                                text = {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (EditorTab.entries[selectedTab]) {
+                            EditorTab.PHOTO -> PhotoAndDepthPanel(
+                                config = config,
+                                hasUserPhoto = hasUserPhoto,
+                                hasRawMask = hasRawMask,
+                                statusBanner = statusBanner,
+                                onPickPhoto = {
+                                    pickPhotoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onImportCutout = { pickCutoutLauncher.launch("image/png") },
+                                onSelectDemo = { src ->
+                                    statusBanner = null
+                                    updateConfig(config.copy(source = src))
+                                },
+                                onFitWidth = {
+                                    val bmp = bgBitmap
+                                    if (bmp != null) {
+                                        val fitScale = DepthRenderer.computeFitWidthScale(
+                                            srcW = bmp.width,
+                                            srcH = bmp.height,
+                                            dstW = 1080,
+                                            dstH = 2340
+                                        )
+                                        updateConfig(
+                                            config.copy(
+                                                photoScale = fitScale,
+                                                photoOffsetX = 0f
+                                            )
+                                        )
+                                    }
+                                },
+                                onOpenMaskBrush = { openMaskBrushEditor(isForHome = false) },
+                                onConfigChange = { updateConfig(it) },
+                                onRebuildMask = { threshold, feather ->
+                                    scope.launch {
+                                        isProcessing = true
+                                        processingMessage = "Menyesuaikan tepi objek..."
+                                        val rebuilt = withContext(Dispatchers.Default) {
+                                            repository.rebuildForegroundFromRawMask(threshold, feather, isHome = false)
+                                        }
+                                        if (rebuilt != null) {
+                                            fgBitmap = rebuilt
+                                            updateConfig(
+                                                config.copy(
+                                                    maskThreshold = threshold,
+                                                    maskFeather = feather,
+                                                    imageRevision = System.currentTimeMillis()
+                                                )
+                                            )
+                                        }
+                                        isProcessing = false
+                                    }
+                                }
+                            )
+
+                            EditorTab.CLOCK -> ClockStylePanel(
+                                config = config,
+                                editingDateSubTab = editingDateSubTab,
+                                hasCustomClockFont = hasCustomClockFont,
+                                hasCustomDateFont = hasCustomDateFont,
+                                onSelectDateSubTab = { editingDateSubTab = it },
+                                onImportClockFont = { pickClockFontLauncher.launch("*/*") },
+                                onImportDateFont = { pickDateFontLauncher.launch("*/*") },
+                                onConfigChange = { updateConfig(it) }
+                            )
+
+                            EditorTab.COLOR -> ColorAndGlassPanel(
+                                config = config,
+                                onConfigChange = { updateConfig(it) }
+                            )
+
+                            EditorTab.HOME -> HomeScreenPanel(
+                                config = config,
+                                hasHomePhoto = hasHomePhoto,
+                                hasHomeRawMask = hasHomeRawMask,
+                                onPickHomePhoto = {
+                                    pickHomePhotoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onFitHomeWidth = {
+                                    val hbmp = homeBgBitmap
+                                    if (hbmp != null) {
+                                        val fitScale = DepthRenderer.computeFitWidthScale(
+                                            srcW = hbmp.width,
+                                            srcH = hbmp.height,
+                                            dstW = 1080,
+                                            dstH = 2340
+                                        )
+                                        updateConfig(
+                                            config.copy(
+                                                homePhotoScale = fitScale,
+                                                homePhotoOffsetX = 0f
+                                            )
+                                        )
+                                    }
+                                },
+                                onOpenHomeMaskBrush = { openMaskBrushEditor(isForHome = true) },
+                                onRebuildHomeMask = { threshold, feather ->
+                                    scope.launch {
+                                        isProcessing = true
+                                        processingMessage = "Menyesuaikan depth Home..."
+                                        val rebuilt = withContext(Dispatchers.Default) {
+                                            repository.rebuildForegroundFromRawMask(threshold, feather, isHome = true)
+                                        }
+                                        if (rebuilt != null) {
+                                            homeFgBitmap = rebuilt
+                                            updateConfig(
+                                                config.copy(
+                                                    homeMaskThreshold = threshold,
+                                                    homeMaskFeather = feather,
+                                                    homeImageRevision = System.currentTimeMillis()
+                                                )
+                                            )
+                                        }
+                                        isProcessing = false
+                                    }
+                                },
+                                onConfigChange = { updateConfig(it) }
+                            )
+
+                            EditorTab.BATTERY -> BatteryAndS23Panel(
+                                config = config,
+                                onConfigChange = { updateConfig(it) },
+                                onOpenSamsungGuide = { showSamsungGuide = true }
+                            )
+                        }
+                    }
                 }
             }
-        )
-    }
+        }
 
-    if (showSamsungGuide) {
-        SamsungGuideSheet(onDismiss = { showSamsungGuide = false })
-    }
+        if (showMaskBrushEditor && brushInitialMask != null) {
+            val activeBrushBg = if (maskBrushIsForHome) homeBgBitmap else bgBitmap
+            if (activeBrushBg != null) {
+                MaskBrushEditorDialog(
+                    background = activeBrushBg,
+                    initialMask = brushInitialMask!!,
+                    aiResetMask = brushAiResetMask,
+                    config = config,
+                    adaptivePrimary = if (maskBrushIsForHome) homeAdaptivePrimary else adaptivePrimary,
+                    adaptiveSecondary = if (maskBrushIsForHome) homeAdaptiveSecondary else adaptiveSecondary,
+                    blurredBackdrop = if (maskBrushIsForHome) homeBlurredBackdrop else blurredBackdrop,
+                    edgeColors = if (maskBrushIsForHome) homeEdgeColors else edgeColors,
+                    customClockTypeface = customClockTypeface,
+                    customDateTypeface = customDateTypeface,
+                    isForHome = maskBrushIsForHome,
+                    onDismiss = { showMaskBrushEditor = false },
+                    onSaveEditedMask = { editedMask ->
+                        val forHome = maskBrushIsForHome
+                        showMaskBrushEditor = false
+                        scope.launch {
+                            isProcessing = true
+                            processingMessage = "Menyimpan perbaikan depth..."
+                            val updatedFg = withContext(Dispatchers.Default) {
+                                repository.applyDirectAlphaMaskAndSave(editedMask, isHome = forHome)
+                            }
+                            if (!editedMask.isRecycled) editedMask.recycle()
+                            if (updatedFg != null) {
+                                if (forHome) {
+                                    homeFgBitmap = updatedFg
+                                    hasHomeRawMask = true
+                                    updateConfig(
+                                        config.copy(
+                                            homeDepthEnabled = true,
+                                            homeImageRevision = System.currentTimeMillis()
+                                        )
+                                    )
+                                    Toast.makeText(context, "Area depth Home diperbarui!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    fgBitmap = updatedFg
+                                    hasRawMask = true
+                                    statusBanner = "Area depth berhasil diperbaiki dengan kuas!"
+                                    updateConfig(
+                                        config.copy(
+                                            depthEnabled = true,
+                                            imageRevision = System.currentTimeMillis()
+                                        )
+                                    )
+                                }
+                            }
+                            isProcessing = false
+                        }
+                    }
+                )
+            }
+        }
+
+        if (showSamsungGuide) {
+            SamsungGuideSheet(onDismiss = { showSamsungGuide = false })
+        }
     }
 }
