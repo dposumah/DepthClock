@@ -353,6 +353,7 @@ fun DepthClockApp() {
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -629,5 +630,6 @@ fun DepthClockApp() {
 
     if (showSamsungGuide) {
         SamsungGuideSheet(onDismiss = { showSamsungGuide = false })
+    }
     }
 }

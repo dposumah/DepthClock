@@ -1,5 +1,6 @@
 .gradle/
 .kotlin/
+.agent/
 build/
 app/build/
 local.properties
