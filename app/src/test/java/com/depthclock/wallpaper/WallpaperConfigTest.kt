@@ -47,6 +47,13 @@ class WallpaperConfigTest {
             ultraBatterySaver = false,
             lockScreenOnlyClock = false,
             homeScreenDimExtra = 0.25f,
+            useCustomHomeWallpaper = true,
+            homePhotoScale = 0.62f,
+            homePhotoOffsetX = -0.30f,
+            homePhotoOffsetY = 0.45f,
+            homeZoomOutFillMode = ZoomOutFillMode.AMOLED_BLACK,
+            homeBlurAmount = 0.35f,
+            homeImageRevision = 987654321L,
             imageRevision = 123456789L
         )
 
@@ -71,6 +78,13 @@ class WallpaperConfigTest {
         assertEquals(original.dateFormatMode, restored.dateFormatMode)
         assertEquals(original.parallaxEnabled, restored.parallaxEnabled)
         assertEquals(original.lockScreenOnlyClock, restored.lockScreenOnlyClock)
+        assertEquals(original.useCustomHomeWallpaper, restored.useCustomHomeWallpaper)
+        assertEquals(original.homePhotoScale, restored.homePhotoScale, 0.001f)
+        assertEquals(original.homePhotoOffsetX, restored.homePhotoOffsetX, 0.001f)
+        assertEquals(original.homePhotoOffsetY, restored.homePhotoOffsetY, 0.001f)
+        assertEquals(original.homeZoomOutFillMode, restored.homeZoomOutFillMode)
+        assertEquals(original.homeBlurAmount, restored.homeBlurAmount, 0.001f)
+        assertEquals(original.homeImageRevision, restored.homeImageRevision)
         assertEquals(original.imageRevision, restored.imageRevision)
     }
 
@@ -82,11 +96,12 @@ class WallpaperConfigTest {
 
     @Test
     fun outOfRangeValuesAreClamped() {
-        val raw = """{"clockWeight":9999,"photoScale":0.10,"maskThreshold":-5.0,"clockPreset":"UNKNOWN"}"""
+        val raw = """{"clockWeight":9999,"photoScale":0.10,"maskThreshold":-5.0,"homeBlurAmount":4.0,"clockPreset":"UNKNOWN"}"""
         val cfg = WallpaperConfig.fromJsonString(raw)
         assertEquals(900, cfg.clockWeight)
         assertEquals(0.40f, cfg.photoScale, 0.001f)
-        assertEquals(0.15f, cfg.maskThreshold, 0.001f)
+        assertEquals(0.05f, cfg.maskThreshold, 0.001f)
+        assertEquals(1.0f, cfg.homeBlurAmount, 0.001f)
         assertEquals(ClockPreset.IOS_CLASSIC, cfg.clockPreset)
     }
 

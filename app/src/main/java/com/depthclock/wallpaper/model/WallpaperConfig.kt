@@ -79,7 +79,16 @@ data class WallpaperConfig(
     val lockScreenOnlyClock: Boolean = true,
     val homeScreenDimExtra: Float = 0.08f,
 
-    // Incremented when custom photo or mask changes on disk
+    // Dedicated Home Screen Wallpaper settings (v1.2.0)
+    val useCustomHomeWallpaper: Boolean = false,
+    val homePhotoScale: Float = 1.0f,
+    val homePhotoOffsetX: Float = 0.0f,
+    val homePhotoOffsetY: Float = 0.0f,
+    val homeZoomOutFillMode: ZoomOutFillMode = ZoomOutFillMode.BLUR_EXTEND,
+    val homeBlurAmount: Float = 0.0f,
+    val homeImageRevision: Long = 0L,
+
+    // Incremented when custom lock photo or mask changes on disk
     val imageRevision: Long = 0L
 ) {
     fun toJsonString(): String {
@@ -115,6 +124,13 @@ data class WallpaperConfig(
             put("ultraBatterySaver", ultraBatterySaver)
             put("lockScreenOnlyClock", lockScreenOnlyClock)
             put("homeScreenDimExtra", homeScreenDimExtra.toDouble())
+            put("useCustomHomeWallpaper", useCustomHomeWallpaper)
+            put("homePhotoScale", homePhotoScale.toDouble())
+            put("homePhotoOffsetX", homePhotoOffsetX.toDouble())
+            put("homePhotoOffsetY", homePhotoOffsetY.toDouble())
+            put("homeZoomOutFillMode", homeZoomOutFillMode.name)
+            put("homeBlurAmount", homeBlurAmount.toDouble())
+            put("homeImageRevision", homeImageRevision)
             put("imageRevision", imageRevision)
         }.toString()
     }
@@ -127,7 +143,7 @@ data class WallpaperConfig(
                 WallpaperConfig(
                     source = enumOrDefault(obj.optString("source"), WallpaperSource.DEMO_MOUNTAIN),
                     depthEnabled = obj.optBoolean("depthEnabled", true),
-                    maskThreshold = obj.optDouble("maskThreshold", 0.55).toFloat().coerceIn(0.15f, 0.90f),
+                    maskThreshold = obj.optDouble("maskThreshold", 0.55).toFloat().coerceIn(0.05f, 0.90f),
                     maskFeather = obj.optDouble("maskFeather", 0.25).toFloat().coerceIn(0.0f, 1.0f),
                     photoScale = obj.optDouble("photoScale", 1.0).toFloat().coerceIn(0.40f, 1.80f),
                     photoOffsetX = obj.optDouble("photoOffsetX", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
@@ -155,7 +171,14 @@ data class WallpaperConfig(
                     parallaxIntensity = obj.optDouble("parallaxIntensity", 0.45).toFloat().coerceIn(0.10f, 1.0f),
                     ultraBatterySaver = obj.optBoolean("ultraBatterySaver", true),
                     lockScreenOnlyClock = obj.optBoolean("lockScreenOnlyClock", true),
-                    homeScreenDimExtra = obj.optDouble("homeScreenDimExtra", 0.08).toFloat().coerceIn(0.0f, 0.55f),
+                    homeScreenDimExtra = obj.optDouble("homeScreenDimExtra", 0.08).toFloat().coerceIn(0.0f, 0.60f),
+                    useCustomHomeWallpaper = obj.optBoolean("useCustomHomeWallpaper", false),
+                    homePhotoScale = obj.optDouble("homePhotoScale", 1.0).toFloat().coerceIn(0.40f, 1.80f),
+                    homePhotoOffsetX = obj.optDouble("homePhotoOffsetX", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
+                    homePhotoOffsetY = obj.optDouble("homePhotoOffsetY", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
+                    homeZoomOutFillMode = enumOrDefault(obj.optString("homeZoomOutFillMode"), ZoomOutFillMode.BLUR_EXTEND),
+                    homeBlurAmount = obj.optDouble("homeBlurAmount", 0.0).toFloat().coerceIn(0.0f, 1.0f),
+                    homeImageRevision = obj.optLong("homeImageRevision", 0L),
                     imageRevision = obj.optLong("imageRevision", 0L)
                 )
             } catch (_: Exception) {

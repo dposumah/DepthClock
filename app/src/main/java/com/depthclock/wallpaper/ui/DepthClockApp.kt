@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
@@ -71,9 +71,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class EditorTab(val label: String, val icon: ImageVector) {
-    PHOTO("Foto", Icons.Rounded.Layers),
+    PHOTO("Lock", Icons.Rounded.Layers),
     CLOCK("Jam", Icons.Rounded.Schedule),
     COLOR("Warna", Icons.Rounded.Palette),
+    HOME("Home", Icons.Rounded.Home),
     BATTERY("S23", Icons.Rounded.BatterySaver)
 }
 
@@ -88,6 +89,12 @@ fun DepthClockApp() {
     var fgBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
     var edgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
+
+    var homeBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var homeBlurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
+    var homeEdgeColors by remember { mutableStateOf<DepthRenderer.EdgeColors?>(null) }
+    var hasHomePhoto by remember { mutableStateOf(repository.hasHomePhoto()) }
+
     var adaptivePrimary by remember { mutableStateOf<Int?>(null) }
     var adaptiveSecondary by remember { mutableStateOf<Int?>(null) }
     var hasUserPhoto by remember { mutableStateOf(repository.hasUserPhoto()) }
@@ -101,13 +108,18 @@ fun DepthClockApp() {
     var previewHomeScreen by remember { mutableStateOf(false) }
     var showSamsungGuide by remember { mutableStateOf(false) }
 
+    // Interactive Mask Brush Editor state
+    var showMaskBrushEditor by remember { mutableStateOf(false) }
+    var brushInitialMask by remember { mutableStateOf<Bitmap?>(null) }
+    var brushAiResetMask by remember { mutableStateOf<Bitmap?>(null) }
+
     // Persist config updates & notify live wallpaper
     fun updateConfig(newConfig: WallpaperConfig) {
         config = newConfig
         repository.saveConfig(newConfig, notifyWallpaper = true)
     }
 
-    // Load preview bitmaps whenever source changes
+    // Load Lock Screen preview bitmaps whenever source changes
     LaunchedEffect(config.source) {
         val loaded = withContext(Dispatchers.IO) {
             if (config.source == WallpaperSource.USER_PHOTO && repository.hasUserPhoto()) {
@@ -136,13 +148,34 @@ fun DepthClockApp() {
         }
     }
 
+    // Load dedicated Home Screen photo on startup if present
+    LaunchedEffect(Unit) {
+        if (repository.hasHomePhoto()) {
+            val hbmp = withContext(Dispatchers.IO) {
+                repository.loadHomeBackground(preferLowMemory = false)
+            }
+            if (hbmp != null) {
+                val derived = withContext(Dispatchers.Default) {
+                    Pair(
+                        DepthRenderer.createBlurredBackdrop(hbmp),
+                        DepthRenderer.extractEdgeColors(hbmp)
+                    )
+                }
+                homeBgBitmap = hbmp
+                homeBlurredBackdrop = derived.first
+                homeEdgeColors = derived.second
+                hasHomePhoto = true
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             // Let Compose & GC reclaim preview bitmaps cleanly
         }
     }
 
-    // Photo Picker launcher (no READ_EXTERNAL_STORAGE permission needed!)
+    // Lock Screen Photo Picker launcher (no READ_EXTERNAL_STORAGE permission needed!)
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -162,7 +195,7 @@ fun DepthClockApp() {
                 )
                 withContext(Dispatchers.IO) {
                     repository.saveUserBackground(seg.background)
-                    repository.saveRawConfidenceMask(seg.rawConfidenceMask)
+                    repository.saveRawConfidenceMask(seg.rawConfidenceMask, alsoSaveAiBackup = true)
                     repository.saveUserForeground(seg.foregroundCutout)
                 }
                 val derived = withContext(Dispatchers.Default) {
@@ -181,6 +214,7 @@ fun DepthClockApp() {
                 hasUserPhoto = true
                 hasRawMask = true
                 statusBanner = seg.message
+                previewHomeScreen = false
                 updateConfig(
                     config.copy(
                         source = WallpaperSource.USER_PHOTO,
@@ -193,6 +227,51 @@ fun DepthClockApp() {
                 )
             } catch (e: Exception) {
                 statusBanner = "Gagal memproses foto: ${e.localizedMessage ?: "format tidak didukung"}"
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
+    // Dedicated Home Screen Photo Picker launcher
+    val pickHomePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isProcessing = true
+            processingMessage = "Memuat foto Home..."
+            try {
+                val loaded = SubjectSegmenterHelper.loadScaledBitmapFromUri(context, uri)
+                withContext(Dispatchers.IO) {
+                    repository.saveHomeBackground(loaded)
+                }
+                val derived = withContext(Dispatchers.Default) {
+                    Pair(
+                        DepthRenderer.createBlurredBackdrop(loaded),
+                        DepthRenderer.extractEdgeColors(loaded)
+                    )
+                }
+                homeBgBitmap = loaded
+                homeBlurredBackdrop = derived.first
+                homeEdgeColors = derived.second
+                hasHomePhoto = true
+                previewHomeScreen = true
+                updateConfig(
+                    config.copy(
+                        useCustomHomeWallpaper = true,
+                        homePhotoScale = 1.0f,
+                        homePhotoOffsetX = 0.0f,
+                        homePhotoOffsetY = 0.0f,
+                        homeImageRevision = System.currentTimeMillis()
+                    )
+                )
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Gagal memuat foto Home: ${e.localizedMessage ?: "format tidak didukung"}",
+                    Toast.LENGTH_SHORT
+                ).show()
             } finally {
                 isProcessing = false
             }
@@ -227,6 +306,29 @@ fun DepthClockApp() {
             } finally {
                 isProcessing = false
             }
+        }
+    }
+
+    fun openMaskBrushEditor() {
+        val currentBg = bgBitmap ?: return
+        val currentFg = fgBitmap
+        scope.launch {
+            isProcessing = true
+            processingMessage = "Membuka Kuas Depth..."
+            val masks = withContext(Dispatchers.Default) {
+                val startMask = if (currentFg != null && !currentFg.isRecycled) {
+                    repository.extractAlphaMaskFromForeground(currentFg)
+                } else {
+                    repository.loadRawConfidenceMask()
+                        ?: Bitmap.createBitmap(currentBg.width, currentBg.height, Bitmap.Config.ARGB_8888)
+                }
+                val aiBackup = repository.loadAiBackupMask()
+                Pair(startMask, aiBackup)
+            }
+            brushInitialMask = masks.first
+            brushAiResetMask = masks.second
+            isProcessing = false
+            showMaskBrushEditor = true
         }
     }
 
@@ -319,6 +421,9 @@ fun DepthClockApp() {
             adaptiveSecondary = adaptiveSecondary,
             blurredBackdrop = blurredBackdrop,
             edgeColors = edgeColors,
+            homeBackground = homeBgBitmap,
+            homeBlurredBackdrop = homeBlurredBackdrop,
+            homeEdgeColors = homeEdgeColors,
             isProcessing = isProcessing,
             processingMessage = processingMessage,
             previewHomeScreen = previewHomeScreen,
@@ -350,11 +455,20 @@ fun DepthClockApp() {
                     EditorTab.entries.forEachIndexed { idx, tab ->
                         Tab(
                             selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
+                            onClick = {
+                                selectedTab = idx
+                                // Auto-focus preview on Home when opening Home tab, and Lock for Lock/Clock/Color
+                                when (tab) {
+                                    EditorTab.HOME -> previewHomeScreen = true
+                                    EditorTab.PHOTO, EditorTab.CLOCK, EditorTab.COLOR -> previewHomeScreen = false
+                                    EditorTab.BATTERY -> Unit
+                                }
+                            },
                             text = {
                                 Text(
                                     text = tab.label,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
                                     fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium
                                 )
                             },
@@ -403,6 +517,7 @@ fun DepthClockApp() {
                                     )
                                 }
                             },
+                            onOpenMaskBrush = { openMaskBrushEditor() },
                             onConfigChange = { updateConfig(it) },
                             onRebuildMask = { threshold, feather ->
                                 scope.launch {
@@ -436,6 +551,34 @@ fun DepthClockApp() {
                             onConfigChange = { updateConfig(it) }
                         )
 
+                        EditorTab.HOME -> HomeScreenPanel(
+                            config = config,
+                            hasHomePhoto = hasHomePhoto,
+                            onPickHomePhoto = {
+                                pickHomePhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onFitHomeWidth = {
+                                val hbmp = homeBgBitmap
+                                if (hbmp != null) {
+                                    val fitScale = DepthRenderer.computeFitWidthScale(
+                                        srcW = hbmp.width,
+                                        srcH = hbmp.height,
+                                        dstW = 1080,
+                                        dstH = 2340
+                                    )
+                                    updateConfig(
+                                        config.copy(
+                                            homePhotoScale = fitScale,
+                                            homePhotoOffsetX = 0f
+                                        )
+                                    )
+                                }
+                            },
+                            onConfigChange = { updateConfig(it) }
+                        )
+
                         EditorTab.BATTERY -> BatteryAndS23Panel(
                             config = config,
                             onConfigChange = { updateConfig(it) },
@@ -445,6 +588,43 @@ fun DepthClockApp() {
                 }
             }
         }
+    }
+
+    if (showMaskBrushEditor && bgBitmap != null && brushInitialMask != null) {
+        MaskBrushEditorDialog(
+            background = bgBitmap!!,
+            initialMask = brushInitialMask!!,
+            aiResetMask = brushAiResetMask,
+            config = config,
+            adaptivePrimary = adaptivePrimary,
+            adaptiveSecondary = adaptiveSecondary,
+            blurredBackdrop = blurredBackdrop,
+            edgeColors = edgeColors,
+            onDismiss = { showMaskBrushEditor = false },
+            onSaveEditedMask = { editedMask ->
+                showMaskBrushEditor = false
+                scope.launch {
+                    isProcessing = true
+                    processingMessage = "Menyimpan perbaikan depth..."
+                    val updatedFg = withContext(Dispatchers.Default) {
+                        repository.applyDirectAlphaMaskAndSave(editedMask)
+                    }
+                    if (!editedMask.isRecycled) editedMask.recycle()
+                    if (updatedFg != null) {
+                        fgBitmap = updatedFg
+                        hasRawMask = true
+                        statusBanner = "Area depth berhasil diperbaiki dengan kuas!"
+                        updateConfig(
+                            config.copy(
+                                depthEnabled = true,
+                                imageRevision = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    isProcessing = false
+                }
+            }
+        )
     }
 
     if (showSamsungGuide) {

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FitScreen
@@ -65,6 +66,7 @@ fun PhotoAndDepthPanel(
     onImportCutout: () -> Unit,
     onSelectDemo: (WallpaperSource) -> Unit,
     onFitWidth: () -> Unit,
+    onOpenMaskBrush: () -> Unit,
     onConfigChange: (WallpaperConfig) -> Unit,
     onRebuildMask: (threshold: Float, feather: Float) -> Unit
 ) {
@@ -87,7 +89,7 @@ fun PhotoAndDepthPanel(
             ) {
                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Pilih Foto Galeri", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Pilih Foto Lock", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(
                 onClick = onImportCutout,
@@ -151,29 +153,41 @@ fun PhotoAndDepthPanel(
             onCheckedChange = { onConfigChange(config.copy(depthEnabled = it)) }
         )
 
-        if (config.source == WallpaperSource.USER_PHOTO && hasRawMask && config.depthEnabled) {
+        if (config.source == WallpaperSource.USER_PHOTO && hasUserPhoto && config.depthEnabled) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            SectionLabel("Haluskan Potongan AI")
-            SettingSliderRow(
-                label = "Sensitivitas Objek (Threshold)",
-                value = config.maskThreshold,
-                valueRange = 0.20f..0.85f,
-                valueLabel = "${(config.maskThreshold * 100).roundToInt()}%",
-                onValueChange = { onConfigChange(config.copy(maskThreshold = it)) },
-                onValueChangeFinished = {
-                    onRebuildMask(config.maskThreshold, config.maskFeather)
-                }
-            )
-            SettingSliderRow(
-                label = "Kelembutan Tepi (Feather)",
-                value = config.maskFeather,
-                valueRange = 0.0f..0.90f,
-                valueLabel = "${(config.maskFeather * 100).roundToInt()}%",
-                onValueChange = { onConfigChange(config.copy(maskFeather = it)) },
-                onValueChangeFinished = {
-                    onRebuildMask(config.maskThreshold, config.maskFeather)
-                }
-            )
+            SectionLabel("Perbaiki Area Depth (Bando, Topi, Rambut)")
+            FilledTonalButton(
+                onClick = onOpenMaskBrush,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.Brush, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Kuas Perbaiki Area Depth", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (hasRawMask) {
+                SettingSliderRow(
+                    label = "Sensitivitas Objek AI (Threshold)",
+                    value = config.maskThreshold,
+                    valueRange = 0.05f..0.85f,
+                    valueLabel = "${(config.maskThreshold * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(maskThreshold = it)) },
+                    onValueChangeFinished = {
+                        onRebuildMask(config.maskThreshold, config.maskFeather)
+                    }
+                )
+                SettingSliderRow(
+                    label = "Kelembutan Tepi (Feather)",
+                    value = config.maskFeather,
+                    valueRange = 0.0f..0.90f,
+                    valueLabel = "${(config.maskFeather * 100).roundToInt()}%",
+                    onValueChange = { onConfigChange(config.copy(maskFeather = it)) },
+                    onValueChangeFinished = {
+                        onRebuildMask(config.maskThreshold, config.maskFeather)
+                    }
+                )
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
@@ -510,6 +524,157 @@ fun ColorAndGlassPanel(
             valueRange = 0.0f..1.0f,
             valueLabel = "${(config.clockShadowStrength * 100).roundToInt()}%",
             onValueChange = { onConfigChange(config.copy(clockShadowStrength = it)) }
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+fun HomeScreenPanel(
+    config: WallpaperConfig,
+    hasHomePhoto: Boolean,
+    onPickHomePhoto: () -> Unit,
+    onFitHomeWidth: () -> Unit,
+    onConfigChange: (WallpaperConfig) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingSwitchRow(
+            title = "Gunakan Wallpaper Berbeda di Home Screen",
+            subtitle = "Saat HP dibuka, otomatis tampil foto khusus Home Screen yang berbeda dari Layar Kunci",
+            checked = config.useCustomHomeWallpaper,
+            onCheckedChange = { enabled ->
+                if (enabled && !hasHomePhoto) {
+                    onPickHomePhoto()
+                } else {
+                    onConfigChange(config.copy(useCustomHomeWallpaper = enabled))
+                }
+            }
+        )
+
+        FilledTonalButton(
+            onClick = onPickHomePhoto,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (hasHomePhoto) "Ganti Foto Home Screen" else "Pilih Foto Home Screen dari Galeri",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        if (config.useCustomHomeWallpaper && hasHomePhoto) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SectionLabel("Posisi & Zoom Foto Home")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = onFitHomeWidth,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding
+                    ) {
+                        Icon(Icons.Rounded.FitScreen, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pas Lebar", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onConfigChange(
+                                config.copy(
+                                    homePhotoScale = 1.0f,
+                                    homePhotoOffsetX = 0.0f,
+                                    homePhotoOffsetY = 0.0f
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset", fontSize = 11.sp)
+                    }
+                }
+            }
+
+            SettingSliderRow(
+                label = "Zoom Foto Home (40% – 180%)",
+                value = config.homePhotoScale,
+                valueRange = 0.40f..1.80f,
+                valueLabel = "${(config.homePhotoScale * 100).roundToInt()}%",
+                onValueChange = { onConfigChange(config.copy(homePhotoScale = it)) }
+            )
+
+            if (config.homePhotoScale < 0.995f || kotlin.math.abs(config.homePhotoOffsetY) > 0.05f || kotlin.math.abs(config.homePhotoOffsetX) > 0.05f) {
+                SectionLabel("Pengisi Latar Zoom Out Home")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ZoomOutFillMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = config.homeZoomOutFillMode == mode,
+                            onClick = { onConfigChange(config.copy(homeZoomOutFillMode = mode)) },
+                            label = { Text(mode.displayName, fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+
+            SettingSliderRow(
+                label = "Geser Vertikal Foto Home",
+                value = config.homePhotoOffsetY,
+                valueRange = -1.0f..1.0f,
+                valueLabel = "${(config.homePhotoOffsetY * 100).roundToInt()}",
+                onValueChange = { onConfigChange(config.copy(homePhotoOffsetY = it)) }
+            )
+            SettingSliderRow(
+                label = "Geser Horizontal Foto Home",
+                value = config.homePhotoOffsetX,
+                valueRange = -1.0f..1.0f,
+                valueLabel = "${(config.homePhotoOffsetX * 100).roundToInt()}",
+                onValueChange = { onConfigChange(config.copy(homePhotoOffsetX = it)) }
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        SectionLabel("Tampilan Ikon & Efisiensi Home Screen")
+
+        SettingSwitchRow(
+            title = "Sembunyikan Jam Depth di Home Screen",
+            subtitle = "Jam hanya tampil saat Layar Kunci agar Home Screen bersih",
+            checked = config.lockScreenOnlyClock,
+            onCheckedChange = { onConfigChange(config.copy(lockScreenOnlyClock = it)) }
+        )
+
+        SettingSliderRow(
+            label = "Blur Halus Home Screen (Agar Ikon Jelas)",
+            value = config.homeBlurAmount,
+            valueRange = 0.0f..1.0f,
+            valueLabel = "${(config.homeBlurAmount * 100).roundToInt()}%",
+            onValueChange = { onConfigChange(config.copy(homeBlurAmount = it)) }
+        )
+
+        SettingSliderRow(
+            label = "Redupkan Home Screen (Hemat AMOLED)",
+            value = config.homeScreenDimExtra,
+            valueRange = 0.0f..0.60f,
+            valueLabel = "${(config.homeScreenDimExtra * 100).roundToInt()}%",
+            onValueChange = { onConfigChange(config.copy(homeScreenDimExtra = it)) }
         )
         Spacer(Modifier.height(16.dp))
     }

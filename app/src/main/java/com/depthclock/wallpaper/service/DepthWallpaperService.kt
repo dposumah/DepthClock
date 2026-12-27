@@ -60,11 +60,16 @@ class DepthWallpaperService : WallpaperService() {
         private var config: WallpaperConfig = WallpaperConfig()
         private var loadedSource: WallpaperSource? = null
         private var loadedRevision: Long = -1L
+        private var loadedHomeRevision: Long = -1L
+        private var loadedUseCustomHome: Boolean = false
 
         private var bgBitmap: Bitmap? = null
         private var fgBitmap: Bitmap? = null
         private var blurredBackdrop: Bitmap? = null
         private var edgeColors: DepthRenderer.EdgeColors? = null
+        private var homeBgBitmap: Bitmap? = null
+        private var homeBlurredBackdrop: Bitmap? = null
+        private var homeEdgeColors: DepthRenderer.EdgeColors? = null
         private var adaptivePrimary: Int? = null
         private var adaptiveSecondary: Int? = null
 
@@ -92,11 +97,22 @@ class DepthWallpaperService : WallpaperService() {
                     Intent.ACTION_TIME_TICK,
                     Intent.ACTION_TIME_CHANGED,
                     Intent.ACTION_TIMEZONE_CHANGED,
-                    Intent.ACTION_USER_PRESENT,
                     Intent.ACTION_SCREEN_ON -> {
                         if (isSurfaceVisible) {
                             drawFrame()
                         }
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (isSurfaceVisible) {
+                            drawFrame()
+                            // One UI keyguard unlock transition check for snappy Lock -> Home switch
+                            mainHandler.postDelayed({
+                                if (isSurfaceVisible) drawFrame()
+                            }, 120L)
+                        }
+                    }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        unregisterSensor()
                     }
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                         updateSensorRegistration()
@@ -181,6 +197,7 @@ class DepthWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_TIMEZONE_CHANGED)
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             ContextCompat.registerReceiver(
@@ -219,37 +236,55 @@ class DepthWallpaperService : WallpaperService() {
         }
 
         private fun reloadAssetsIfNeeded() {
-            if (loadedSource == config.source && loadedRevision == config.imageRevision && bgBitmap != null) {
-                return
-            }
-            releaseBitmaps()
+            val needLockReload = loadedSource != config.source ||
+                loadedRevision != config.imageRevision ||
+                bgBitmap == null
 
-            if (config.source == WallpaperSource.USER_PHOTO && repository.hasUserPhoto()) {
-                bgBitmap = repository.loadUserBackground(preferLowMemory = true)
-                fgBitmap = repository.loadUserForeground()
-            } else {
-                val pair = DemoWallpaperGenerator.generate(
-                    source = config.source,
-                    width = surfaceWidth.coerceIn(540, 1200),
-                    height = surfaceHeight.coerceIn(960, 2600)
-                )
-                bgBitmap = pair.background
-                fgBitmap = pair.foreground
+            if (needLockReload) {
+                releaseLockBitmaps()
+                if (config.source == WallpaperSource.USER_PHOTO && repository.hasUserPhoto()) {
+                    bgBitmap = repository.loadUserBackground(preferLowMemory = true)
+                    fgBitmap = repository.loadUserForeground()
+                } else {
+                    val pair = DemoWallpaperGenerator.generate(
+                        source = config.source,
+                        width = surfaceWidth.coerceIn(540, 1200),
+                        height = surfaceHeight.coerceIn(960, 2600)
+                    )
+                    bgBitmap = pair.background
+                    fgBitmap = pair.foreground
+                }
+
+                bgBitmap?.let { bmp ->
+                    val palette = ColorPaletteExtractor.extract(bmp)
+                    adaptivePrimary = palette.primaryColor
+                    adaptiveSecondary = palette.secondaryColor
+                    blurredBackdrop = DepthRenderer.createBlurredBackdrop(bmp)
+                    edgeColors = DepthRenderer.extractEdgeColors(bmp)
+                }
+
+                loadedSource = config.source
+                loadedRevision = config.imageRevision
             }
 
-            bgBitmap?.let { bmp ->
-                val palette = ColorPaletteExtractor.extract(bmp)
-                adaptivePrimary = palette.primaryColor
-                adaptiveSecondary = palette.secondaryColor
-                blurredBackdrop = DepthRenderer.createBlurredBackdrop(bmp)
-                edgeColors = DepthRenderer.extractEdgeColors(bmp)
-            }
+            val needHomeReload = loadedUseCustomHome != config.useCustomHomeWallpaper ||
+                loadedHomeRevision != config.homeImageRevision
 
-            loadedSource = config.source
-            loadedRevision = config.imageRevision
+            if (needHomeReload) {
+                releaseHomeBitmaps()
+                if (config.useCustomHomeWallpaper && repository.hasHomePhoto()) {
+                    homeBgBitmap = repository.loadHomeBackground(preferLowMemory = true)
+                    homeBgBitmap?.let { hbmp ->
+                        homeBlurredBackdrop = DepthRenderer.createBlurredBackdrop(hbmp)
+                        homeEdgeColors = DepthRenderer.extractEdgeColors(hbmp)
+                    }
+                }
+                loadedUseCustomHome = config.useCustomHomeWallpaper
+                loadedHomeRevision = config.homeImageRevision
+            }
         }
 
-        private fun releaseBitmaps() {
+        private fun releaseLockBitmaps() {
             bgBitmap?.let { if (!it.isRecycled) it.recycle() }
             fgBitmap?.let { if (!it.isRecycled) it.recycle() }
             blurredBackdrop?.let { if (!it.isRecycled) it.recycle() }
@@ -257,6 +292,19 @@ class DepthWallpaperService : WallpaperService() {
             fgBitmap = null
             blurredBackdrop = null
             edgeColors = null
+        }
+
+        private fun releaseHomeBitmaps() {
+            homeBgBitmap?.let { if (!it.isRecycled) it.recycle() }
+            homeBlurredBackdrop?.let { if (!it.isRecycled) it.recycle() }
+            homeBgBitmap = null
+            homeBlurredBackdrop = null
+            homeEdgeColors = null
+        }
+
+        private fun releaseBitmaps() {
+            releaseLockBitmaps()
+            releaseHomeBitmaps()
         }
 
         private fun isParallaxAllowedNow(): Boolean {
@@ -347,11 +395,9 @@ class DepthWallpaperService : WallpaperService() {
                 val flags = wallpaperFlags
                 if (flags == WallpaperManager.FLAG_LOCK) return false
                 if (flags == WallpaperManager.FLAG_SYSTEM) {
-                    // If engine is dedicated to Home Screen only, treat as Home Screen
                     return true
                 }
             }
-            // Shared engine for both Lock & Home -> detect via KeyguardManager
             return keyguardManager?.isKeyguardLocked == false
         }
 
@@ -381,6 +427,9 @@ class DepthWallpaperService : WallpaperService() {
                         adaptiveSecondary = adaptiveSecondary,
                         blurredBackdrop = blurredBackdrop,
                         edgeColors = edgeColors,
+                        homeBackground = homeBgBitmap,
+                        homeBlurredBackdrop = homeBlurredBackdrop,
+                        homeEdgeColors = homeEdgeColors,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         isHomeScreen = isCurrentlyHomeScreen()

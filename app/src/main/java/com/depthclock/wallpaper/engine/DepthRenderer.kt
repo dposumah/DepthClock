@@ -160,6 +160,9 @@ object DepthRenderer {
         adaptiveSecondary: Int? = null,
         blurredBackdrop: Bitmap? = null,
         edgeColors: EdgeColors? = null,
+        homeBackground: Bitmap? = null,
+        homeBlurredBackdrop: Bitmap? = null,
+        homeEdgeColors: EdgeColors? = null,
         tiltX: Float = 0f, // Normalized -1f..1f
         tiltY: Float = 0f, // Normalized -1f..1f
         isHomeScreen: Boolean = false
@@ -182,23 +185,37 @@ object DepthRenderer {
         val fgShiftX = tiltX * maxShiftPx * 1.00f
         val fgShiftY = tiltY * maxShiftPx * 1.00f
 
+        // Decide whether we are rendering a dedicated custom Home Screen wallpaper
+        val usingCustomHome = isHomeScreen &&
+            config.useCustomHomeWallpaper &&
+            homeBackground != null &&
+            !homeBackground.isRecycled
+
+        val activeBg = if (usingCustomHome) homeBackground else background
+        val activeBlur = if (usingCustomHome) homeBlurredBackdrop else blurredBackdrop
+        val activeEdges = if (usingCustomHome) homeEdgeColors else edgeColors
+        val activeScale = if (usingCustomHome) config.homePhotoScale else config.photoScale
+        val activeOffX = if (usingCustomHome) config.homePhotoOffsetX else config.photoOffsetX
+        val activeOffY = if (usingCustomHome) config.homePhotoOffsetY else config.photoOffsetY
+        val activeFillMode = if (usingCustomHome) config.homeZoomOutFillMode else config.zoomOutFillMode
+
         // Extra zoom margin when parallax is enabled so full-screen photos never expose black edges
-        val parallaxOverscan = if (config.parallaxEnabled && config.photoScale >= 0.99f) {
+        val parallaxOverscan = if (config.parallaxEnabled && activeScale >= 0.99f) {
             1f + 0.09f * config.parallaxIntensity
         } else {
             1f
         }
 
         // LAYER 1: Background image (with seamless zoom-out ambient fill when needed)
-        if (background != null && !background.isRecycled) {
-            computeCropRect(
-                srcW = background.width,
-                srcH = background.height,
+        if (activeBg != null && !activeBg.isRecycled) {
+            computePhotoRect(
+                srcW = activeBg.width,
+                srcH = activeBg.height,
                 dstW = width,
                 dstH = height,
-                userScale = config.photoScale * parallaxOverscan,
-                offsetX = config.photoOffsetX,
-                offsetY = config.photoOffsetY,
+                userScale = activeScale * parallaxOverscan,
+                offsetX = activeOffX,
+                offsetY = activeOffY,
                 shiftX = bgShiftX,
                 shiftY = bgShiftY,
                 outRect = dstRect
@@ -214,24 +231,32 @@ object DepthRenderer {
                     canvas = canvas,
                     width = width,
                     height = height,
-                    fillMode = config.zoomOutFillMode,
-                    blurredBackdrop = blurredBackdrop,
-                    edgeColors = edgeColors,
+                    fillMode = activeFillMode,
+                    blurredBackdrop = activeBlur,
+                    edgeColors = activeEdges,
                     shiftX = bgShiftX * 0.6f,
                     shiftY = bgShiftY * 0.6f
                 )
             }
 
-            canvas.drawBitmap(background, null, dstRect, bitmapPaint)
+            canvas.drawBitmap(activeBg, null, dstRect, bitmapPaint)
 
             // Smooth feather blend over exposed top/bottom edges for iOS-like seamless extension
-            if (hasExposedEdge && config.zoomOutFillMode != ZoomOutFillMode.AMOLED_BLACK && edgeColors != null) {
-                drawEdgeFeathers(canvas, width, height, dstRect, edgeColors)
+            if (hasExposedEdge && activeFillMode != ZoomOutFillMode.AMOLED_BLACK && activeEdges != null) {
+                drawEdgeFeathers(canvas, width, height, dstRect, activeEdges)
+            }
+
+            // Optional Home Screen soft blur (makes app icons pop cleanly at zero GPU loop cost!)
+            if (isHomeScreen && config.homeBlurAmount > 0.01f && activeBlur != null && !activeBlur.isRecycled) {
+                val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    alpha = (config.homeBlurAmount * 255f).roundToInt().coerceIn(0, 255)
+                }
+                canvas.drawBitmap(activeBlur, null, dstRect, blurPaint)
             }
         }
 
-        // Background dim (improves clock legibility & saves AMOLED battery on Galaxy S23)
-        if (config.backgroundDim > 0.005f) {
+        // Background dim & vignette (applied on Lock Screen, or shared Home Screen)
+        if (!usingCustomHome && config.backgroundDim > 0.005f) {
             overlayPaint.shader = null
             overlayPaint.color = Color.argb(
                 (config.backgroundDim * 255f).roundToInt().coerceIn(0, 220),
@@ -240,8 +265,7 @@ object DepthRenderer {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), overlayPaint)
         }
 
-        // Subtle radial vignette
-        if (config.vignetteStrength > 0.01f) {
+        if (!usingCustomHome && config.vignetteStrength > 0.01f) {
             val edgeAlpha = (config.vignetteStrength * 185f).roundToInt().coerceIn(0, 220)
             overlayPaint.shader = RadialGradient(
                 width * 0.5f,
@@ -282,28 +306,31 @@ object DepthRenderer {
             )
         }
 
-        // LAYER 3: Foreground subject cutout (exact same dstRect so alignment stays pixel-perfect at any zoom!)
-        if (config.depthEnabled && foreground != null && !foreground.isRecycled) {
-            computeCropRect(
-                srcW = foreground.width,
-                srcH = foreground.height,
-                dstW = width,
-                dstH = height,
-                userScale = config.photoScale * parallaxOverscan,
-                offsetX = config.photoOffsetX,
-                offsetY = config.photoOffsetY,
-                shiftX = fgShiftX,
-                shiftY = fgShiftY,
-                outRect = dstRect
-            )
-            canvas.drawBitmap(foreground, null, dstRect, bitmapPaint)
+        // LAYER 3: Foreground subject cutout (only for Lock Screen / matching photo, not custom Home Screen)
+        if (!usingCustomHome && config.depthEnabled && foreground != null && !foreground.isRecycled) {
+            // Skip foreground cutout if Home Screen is heavily blurred to avoid unblurred floating subject
+            if (!(isHomeScreen && config.homeBlurAmount > 0.15f)) {
+                computePhotoRect(
+                    srcW = foreground.width,
+                    srcH = foreground.height,
+                    dstW = width,
+                    dstH = height,
+                    userScale = config.photoScale * parallaxOverscan,
+                    offsetX = config.photoOffsetX,
+                    offsetY = config.photoOffsetY,
+                    shiftX = fgShiftX,
+                    shiftY = fgShiftY,
+                    outRect = dstRect
+                )
+                canvas.drawBitmap(foreground, null, dstRect, bitmapPaint)
+            }
         }
 
         // Optional extra AMOLED dim on Home Screen so app icons pop cleanly
         if (isHomeScreen && config.homeScreenDimExtra > 0.005f) {
             overlayPaint.shader = null
             overlayPaint.color = Color.argb(
-                (config.homeScreenDimExtra * 255f).roundToInt().coerceIn(0, 180),
+                (config.homeScreenDimExtra * 255f).roundToInt().coerceIn(0, 210),
                 0, 0, 0
             )
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), overlayPaint)
@@ -337,7 +364,7 @@ object DepthRenderer {
             }
             ZoomOutFillMode.BLUR_EXTEND -> {
                 if (blurredBackdrop != null && !blurredBackdrop.isRecycled) {
-                    computeCropRect(
+                    computePhotoRect(
                         srcW = blurredBackdrop.width,
                         srcH = blurredBackdrop.height,
                         dstW = width,
@@ -428,7 +455,7 @@ object DepthRenderer {
         }
     }
 
-    private fun computeCropRect(
+    fun computePhotoRect(
         srcW: Int,
         srcH: Int,
         dstW: Int,
@@ -436,8 +463,8 @@ object DepthRenderer {
         userScale: Float,
         offsetX: Float,
         offsetY: Float,
-        shiftX: Float,
-        shiftY: Float,
+        shiftX: Float = 0f,
+        shiftY: Float = 0f,
         outRect: RectF
     ) {
         val baseScale = max(dstW.toFloat() / srcW.toFloat(), dstH.toFloat() / srcH.toFloat())

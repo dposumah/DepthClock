@@ -29,6 +29,8 @@ class WallpaperRepository(context: Context) {
     private val backgroundFile: File get() = File(wallpaperDir, "user_bg.jpg")
     private val foregroundFile: File get() = File(wallpaperDir, "user_fg.png")
     private val rawMaskFile: File get() = File(wallpaperDir, "user_mask_alpha.png")
+    private val aiBackupMaskFile: File get() = File(wallpaperDir, "user_mask_ai_orig.png")
+    private val homeBackgroundFile: File get() = File(wallpaperDir, "home_bg.jpg")
 
     fun loadConfig(): WallpaperConfig {
         return WallpaperConfig.fromJsonString(prefs.getString(KEY_CONFIG_JSON, null))
@@ -52,12 +54,22 @@ class WallpaperRepository(context: Context) {
 
     fun hasRawMask(): Boolean = rawMaskFile.exists()
 
+    fun hasHomePhoto(): Boolean = homeBackgroundFile.exists()
+
     fun saveUserBackground(bitmap: Bitmap) {
         val tmp = File(wallpaperDir, "user_bg.tmp.jpg")
         FileOutputStream(tmp).use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
         }
         tmp.renameTo(backgroundFile)
+    }
+
+    fun saveHomeBackground(bitmap: Bitmap) {
+        val tmp = File(wallpaperDir, "home_bg.tmp.jpg")
+        FileOutputStream(tmp).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        tmp.renameTo(homeBackgroundFile)
     }
 
     fun saveUserForeground(bitmap: Bitmap) {
@@ -68,16 +80,33 @@ class WallpaperRepository(context: Context) {
         tmp.renameTo(foregroundFile)
     }
 
-    fun saveRawConfidenceMask(alphaBitmap: Bitmap) {
+    fun saveRawConfidenceMask(alphaBitmap: Bitmap, alsoSaveAiBackup: Boolean = true) {
         val tmp = File(wallpaperDir, "user_mask_alpha.tmp.png")
         FileOutputStream(tmp).use { out ->
             alphaBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         tmp.renameTo(rawMaskFile)
+        if (alsoSaveAiBackup) {
+            val tmpBak = File(wallpaperDir, "user_mask_ai_orig.tmp.png")
+            FileOutputStream(tmpBak).use { out ->
+                alphaBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            tmpBak.renameTo(aiBackupMaskFile)
+        }
+    }
+
+    fun loadAiBackupMask(): Bitmap? {
+        val target = if (aiBackupMaskFile.exists()) aiBackupMaskFile else rawMaskFile
+        if (!target.exists()) return null
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(target.absolutePath, opts)
     }
 
     fun clearRawMask() {
         if (rawMaskFile.exists()) rawMaskFile.delete()
+        if (aiBackupMaskFile.exists()) aiBackupMaskFile.delete()
     }
 
     /**
@@ -89,6 +118,14 @@ class WallpaperRepository(context: Context) {
             inPreferredConfig = if (preferLowMemory) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeFile(backgroundFile.absolutePath, opts)
+    }
+
+    fun loadHomeBackground(preferLowMemory: Boolean = true): Bitmap? {
+        if (!homeBackgroundFile.exists()) return null
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = if (preferLowMemory) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(homeBackgroundFile.absolutePath, opts)
     }
 
     fun loadUserForeground(): Bitmap? {
@@ -105,6 +142,61 @@ class WallpaperRepository(context: Context) {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeFile(rawMaskFile.absolutePath, opts)
+    }
+
+    /**
+     * Extracts a grayscale alpha mask (0..255 in RGB channels) directly from the current foreground cutout,
+     * used as the starting canvas for the interactive Mask Refine Brush editor!
+     */
+    fun extractAlphaMaskFromForeground(foreground: Bitmap): Bitmap {
+        val w = foreground.width
+        val h = foreground.height
+        val src = IntArray(w * h)
+        val out = IntArray(w * h)
+        foreground.getPixels(src, 0, w, 0, 0, w, h)
+        for (i in src.indices) {
+            val a = (src[i] ushr 24) and 0xFF
+            out[i] = (0xFF shl 24) or (a shl 16) or (a shl 8) or a
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(out, 0, w, 0, 0, w, h)
+        }
+    }
+
+    /**
+     * Applies an edited grayscale mask (from the interactive brush editor) directly onto the
+     * background bitmap to produce a crisp foreground cutout and persists both to disk.
+     */
+    fun applyDirectAlphaMaskAndSave(editedMask: Bitmap): Bitmap? {
+        val bg = loadUserBackground(preferLowMemory = false) ?: return null
+        val w = bg.width
+        val h = bg.height
+        val mask = if (editedMask.width != w || editedMask.height != h) {
+            Bitmap.createScaledBitmap(editedMask, w, h, true)
+        } else {
+            editedMask
+        }
+
+        val bgPixels = IntArray(w * h)
+        val maskPixels = IntArray(w * h)
+        val outPixels = IntArray(w * h)
+        bg.getPixels(bgPixels, 0, w, 0, 0, w, h)
+        mask.getPixels(maskPixels, 0, w, 0, 0, w, h)
+
+        for (i in bgPixels.indices) {
+            val alpha = (maskPixels[i] ushr 16) and 0xFF
+            outPixels[i] = (alpha shl 24) or (bgPixels[i] and 0x00FFFFFF)
+        }
+
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        result.setPixels(outPixels, 0, w, 0, 0, w, h)
+
+        saveRawConfidenceMask(mask, alsoSaveAiBackup = false)
+        saveUserForeground(result)
+
+        bg.recycle()
+        if (mask !== editedMask) mask.recycle()
+        return result
     }
 
     /**
@@ -138,7 +230,7 @@ class WallpaperRepository(context: Context) {
 
         val outPixels = IntArray(w * h)
         for (i in bgPixels.indices) {
-            // Raw mask stores confidence in alpha or red channel (0..255)
+            // Raw mask stores confidence in red channel (0..255)
             val conf = ((maskPixels[i] ushr 16) and 0xFF) / 255f
             val alpha = when {
                 conf <= low -> 0

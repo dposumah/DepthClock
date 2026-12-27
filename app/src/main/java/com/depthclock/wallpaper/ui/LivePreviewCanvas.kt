@@ -63,6 +63,9 @@ fun LivePreviewCanvas(
     adaptiveSecondary: Int?,
     blurredBackdrop: Bitmap?,
     edgeColors: DepthRenderer.EdgeColors?,
+    homeBackground: Bitmap?,
+    homeBlurredBackdrop: Bitmap?,
+    homeEdgeColors: DepthRenderer.EdgeColors?,
     isProcessing: Boolean,
     processingMessage: String,
     previewHomeScreen: Boolean,
@@ -204,6 +207,9 @@ fun LivePreviewCanvas(
                         adaptiveSecondary = adaptiveSecondary,
                         blurredBackdrop = blurredBackdrop,
                         edgeColors = edgeColors,
+                        homeBackground = homeBackground,
+                        homeBlurredBackdrop = homeBlurredBackdrop,
+                        homeEdgeColors = homeEdgeColors,
                         tiltX = demoTiltX,
                         tiltY = demoTiltY,
                         isHomeScreen = previewHomeScreen
@@ -303,7 +309,7 @@ fun LivePreviewCanvas(
             }
 
             Text(
-                text = "Ketuk untuk\ncek Home",
+                text = if (previewHomeScreen) "Ketuk untuk\ncek Lock" else "Ketuk untuk\ncek Home",
                 color = Color(0xFF64748B),
                 fontSize = 9.sp,
                 lineHeight = 12.sp,
